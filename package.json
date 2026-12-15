@@ -1,0 +1,34 @@
+{
+  "name": "brasfoot-local",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "tsx --test tests/*.test.ts",
+    "test:browser": "playwright test",
+    "import:data": "node scripts/import-data.cjs",
+    "check": "npm run test && npm run build",
+    "build:standalone": "node scripts/build-standalone.cjs",
+    "test:standalone": "npm run build:standalone && node --test tests/ui-smoke.test.cjs"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.0",
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "esbuild": "^0.25.0",
+    "jszip": "^3.10.1",
+    "toml": "^5.0.1",
+    "tsx": "^4.19.0",
+    "typescript": "~5.9.3",
+    "vite": "^6.4.0"
+  }
+}

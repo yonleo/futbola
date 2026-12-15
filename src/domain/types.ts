@@ -1,0 +1,50 @@
+// Contratos detailed-1 são versionados à parte; mvp-1 permanece estável.
+export type { DetailedMatch, DetailedResult, DetailedCareer, DetailedRound, MatchCommand, DetailedStats, MomentumPoint } from './detailedTypes';
+export type Position = 'GK' | 'CB' | 'FB' | 'MF' | 'FW';
+export type Mentality = 'defensive' | 'balanced' | 'attacking';
+export interface Attributes { passing: number; finishing: number; defending: number; goalkeeping: number; stamina: number }
+export interface Player {
+  id: string; clubId: string; name: string; position: Position; side: 'L' | 'R' | 'B'; age: number;
+  country: string; potential: number; sourceStarter: boolean; traits: string[]; overall: number; attributes: Attributes;
+}
+export interface Club {
+  id: string; name: string; country: string; state: string; sourceLevel: number; reputation: number;
+  stadium: string; capacity: number; crest?: string; players: Player[];
+}
+export interface Dataset {
+  schemaVersion: 1; source: { name: string; version: string; sha256: string; license: string };
+  competition: { id: string; name: string; season: number; selection: string; doubleRound: boolean };
+  clubs: Club[];
+}
+export interface MatchEvent { minute: number; teamId: string; playerId: string; type: 'shot' | 'goal'; quality: number }
+export interface MatchStats { shots: number; onTarget: number; xg: number }
+export interface MatchResult {
+  homeGoals: number; awayGoals: number; homeStats: MatchStats; awayStats: MatchStats; events: MatchEvent[]; seed: number;
+}
+// Snapshot interno do motor, independente do save da carreira e da interface.
+export interface MatchTeamState {
+  readonly id: string;
+  readonly defense: number; readonly midfield: number; readonly attack: number; readonly keeper: number;
+  readonly shooters: ReadonlyArray<{ readonly id: string; readonly finishing: number }>;
+  readonly mentality: Mentality;
+}
+export interface MatchState {
+  readonly stateVersion: 1;
+  readonly engineVersion: 'mvp-1';
+  readonly minute: number; // Minutos já concluídos: 0 a 90.
+  readonly rngState: number;
+  readonly neutral: boolean;
+  readonly home: MatchTeamState;
+  readonly away: MatchTeamState;
+  // xG permanece sem arredondar até o término, para preservar mvp-1.
+  readonly result: MatchResult;
+}
+export interface Fixture { id: string; round: number; homeId: string; awayId: string; result: MatchResult | null }
+export interface Career {
+  schemaVersion: 1; engineVersion: 'mvp-1'; seed: number; source: Dataset['source']; competition: Dataset['competition'];
+  managedClubId: string; clubs: Club[]; lineup: string[]; mentality: Mentality; round: number; fixtures: Fixture[];
+}
+export interface Standing { clubId: string; name: string; played: number; wins: number; draws: number; losses: number; goalsFor: number; goalsAgainst: number; points: number; form: ('V' | 'E' | 'D')[] }
+export const POSITIONS: Record<Position, string> = { GK: 'GOL', CB: 'ZAG', FB: 'LAT', MF: 'MEI', FW: 'ATA' };
+export const MENTALITIES: Record<Mentality, string> = { defensive: 'Defensiva', balanced: 'Equilibrada', attacking: 'Ofensiva' };
+export const SLOTS: Position[] = ['GK', 'FB', 'CB', 'CB', 'FB', 'MF', 'MF', 'MF', 'FW', 'FW', 'FW'];
