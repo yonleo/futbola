@@ -32,6 +32,10 @@ Guia docs/segundo-computador.md preparado para Messi: ferramentas, pasta nova/ac
 
 Publicação confirmada: commit c76f166 enviado para origin/feat/motor-detalhado-interface; hash local/remoto idêntico, upstream configurado e árvore limpa após o push. PR de revisão aberto: https://github.com/yonleo/futbola/pull/1 (base main; inclui também a importação inicial da branch setup). Monitor da aplicação consultado: zero checks publicados, nenhum CI pendente/falhando; isso não substitui os testes locais. Auto-fix e auto-merge não ativados. Nenhum merge em main realizado.
 
+## Estado remoto mais recente — 15/12/2026
+
+O fetch após a validação encontrou origin/main em d6a8e3e: PR inicial https://github.com/yonleo/futbola/pull/1 incorporado remotamente durante o trabalho. Este assistente não realizou o merge. A main agora contém a integração; as referências anteriores a README-only são históricas. A correção ba0d638 foi enviada depois e ainda não está na main. PR exclusivo da correção: https://github.com/yonleo/futbola/pull/2, aberto sem merge automático; monitor consultado sem checks publicados. Guias de colaboração/segundo computador atualizados para esse estado.
+
 ## Correção da revisão independente — 15/12/2026
 
 Reproduzido um defeito: 101 decisões táticas pausadas no mesmo minuto geravam mais de 100 eventIds; o codec recusava o save após o fechamento, embora os comandos fossem válidos no motor. Removidos os tetos incompatíveis de 100 vínculos/minuto e 3000 eventos/partida, sem descartar eventos, limitar comandos ou alterar simulação/RNG. Mantidos limite global de 32 MB, validação de IDs/equipes, ordem de eventos, vínculos exatos do momentum e conciliação de estatísticas. A mudança também aceita históricos íntegros anteriormente recusados por esses tetos.
