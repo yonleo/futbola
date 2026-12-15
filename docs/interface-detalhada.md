@@ -4,7 +4,7 @@
 
 A autorização de 15/12/2026 conecta a API detailed-1 à interface principal. Uma carreira nova começa clássica para manter compatibilidade: use **Ativar motor detalhado**, com confirmação explícita, para migrar. Exporte um backup v1 antes se quiser guardá-lo. A origem v1 e o histórico permanecem preservados; não há conversão reversa nem criação de estatísticas antigas inexistentes. Importar v1 não migra automaticamente; importar v2 retoma como detalhado.
 
-O controlador guarda a carreira real e a sessão fora das telas. `careerView.ts` cria uma projeção de leitura para consultas comuns, nunca usada como save v1 da carreira detalhada. Exportação usa exclusivamente o codec da versão real. A escalação nova fica em `DetailedCareer.lineup`, sem alterar `origin`; campos opcionais mantêm saves v2 anteriores legíveis. v1 mantém limite de 8 MB, v2 de 32 MB. Sem auto-save ou importação de partida parcial.
+O controlador guarda a carreira real e a sessão fora das telas. `careerView.ts` cria uma projeção de leitura para consultas comuns, nunca usada como save v1 da carreira detalhada. Exportação usa exclusivamente o codec da versão real. A escalação nova fica em `DetailedCareer.lineup`, sem alterar `origin`; campos opcionais mantêm saves v2 anteriores legíveis. v1 mantém limite de 8 MB, v2 de 32 MB. Comandos táticos entre ticks não têm limite artificial de eventos por minuto/partida no codec; a consistência dos vínculos e o limite global de tamanho continuam validados. Sem auto-save ou importação de partida parcial.
 
 ## Antes e durante a rodada
 

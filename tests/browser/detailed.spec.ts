@@ -83,6 +83,26 @@ test('detailed: migração explícita, decisões, cinco trocas, pausa entre abas
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(errors).toEqual([]);
 });
+test('detailed: 101 mudanças táticas no mesmo minuto preservam download e retomada', async ({ page }) => {
+  await start(page); await migrate(page);
+  await page.getByRole('button', { name: 'Acompanhar ao vivo', exact: true }).click();
+  await page.getByRole('button', { name: 'Pausar', exact: true }).click();
+  await page.getByRole('button', { name: 'Avançar minuto', exact: true }).click();
+  const clock = await page.locator('.mini-score .clock').innerText();
+  const mentality = page.locator('.live-decisions').getByLabel('Mentalidade', { exact: true });
+  for (let index = 0; index < 101; index++) await mentality.selectOption(index % 2 ? 'defensive' : 'attacking');
+  await expect(page.locator('.mini-score .clock')).toHaveText(clock);
+  await page.getByRole('button', { name: 'Finalizar rodada', exact: true }).click();
+  const saved = await download(page);
+  const minute = Number(clock.replace('′', ''));
+  const fixture = saved.origin.fixtures.find((fixture: any) => fixture.round === 1 && [fixture.homeId, fixture.awayId].includes(saved.origin.managedClubId));
+  const result = saved.results[fixture.id];
+  expect(result.events.filter((event: any) => event.minute === minute && event.teamId === saved.origin.managedClubId && event.type === 'tactics')).toHaveLength(101);
+  expect(result.momentumByMinute[minute - 1].eventIds.length).toBeGreaterThan(100);
+  await load(page, saved);
+  expect(await download(page)).toEqual(saved);
+});
+
 test('detailed: rodada rápida e ao vivo sem decisões geram o mesmo save e arquivo inválido preserva carreira', async ({ page }) => {
   await start(page); await migrate(page); const initial = await download(page);
   await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
