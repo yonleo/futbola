@@ -6,12 +6,16 @@ import { MatchDetails } from '../components/MatchDetails';
 import RetroPanel from '../components/layout/RetroPanel';
 import RetroTable from '../components/layout/RetroTable';
 
+import type { DetailedCareer } from '../domain/detailedTypes';
+import { topScorers } from '../domain/roundSimulator';
+import DetailedMatchDetails from '../components/detailed/DetailedMatchDetails';
+
 type RankedStanding = Standing & { rank: number };
 
-export default function CompetitionsScreen({ career, round, setRound }: {
-  career: Career; round: number; setRound: (round: number) => void;
+export default function CompetitionsScreen({ career, round, setRound, detailed }: {
+  detailed?: DetailedCareer | null; career: Career; round: number; setRound: (round: number) => void;
 }) {
-  const [view, setView] = useState<'Tabela' | 'Jogos'>('Tabela');
+  const [view, setView] = useState<'Tabela' | 'Jogos' | 'Artilharia'>('Tabela');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const clubs = new Map(career.clubs.map(club => [club.id, club]));
   // The actual league position is captured before any presentation-only sort.
@@ -22,9 +26,9 @@ export default function CompetitionsScreen({ career, round, setRound }: {
   const selected = fixtures.find(fixture => fixture.id === selectedId) ?? fixtures.find(isOwn) ?? fixtures[0];
   return <div className="competitions-screen">
     <nav className="sub-nav" aria-label="Consultar competição">
-      {(['Tabela', 'Jogos'] as const).map(item => <button key={item} type="button" aria-pressed={view === item} onClick={() => setView(item)}>{item}</button>)}
+      {(['Tabela', 'Jogos', ...(detailed ? ['Artilharia' as const] : [])] as const).map(item => <button key={item} type="button" aria-pressed={view === item} onClick={() => setView(item)}>{item}</button>)}
     </nav>
-    {view === 'Tabela' ? <RetroPanel title="Tabela" aside={<span className="muted">Liga de teste</span>}>
+    {view === 'Artilharia' && detailed ? <RetroPanel title="Artilharia"><RetroTable caption="Gols e assistências na carreira; assistências antigas indisponíveis." rows={topScorers(detailed)} rowKey={row => row.playerId} columns={[{ key: 'name', label: 'Jogador', value: row => row.name }, { key: 'club', label: 'Clube', value: row => clubs.get(row.clubId)?.name ?? '' }, { key: 'goals', label: 'Gols', numeric: true, value: row => row.goals }, { key: 'assists', label: 'Assistências', numeric: true, value: row => row.assists }]} /></RetroPanel> : view === 'Tabela' ? <RetroPanel title="Tabela" aside={<span className="muted">Liga de teste</span>}>
       <RetroTable<RankedStanding>
         caption="Classificação da Liga de teste; seu clube está destacado. Ordenar colunas não altera a posição na competição."
         className="standings-table"
@@ -71,7 +75,7 @@ export default function CompetitionsScreen({ career, round, setRound }: {
         />
         {selected ? <section className="game-detail-section" aria-labelledby="game-detail-heading">
           <h3 id="game-detail-heading">Detalhes da partida</h3>
-          <MatchDetails career={career} fixture={selected} />
+          {detailed?.results[selected.id] ? <DetailedMatchDetails career={career} result={detailed.results[selected.id]} homeId={selected.homeId} awayId={selected.awayId} /> : <MatchDetails career={career} fixture={selected} />}
         </section> : <p className="muted">Nenhuma partida nesta rodada.</p>}
       </div>
     </RetroPanel>}

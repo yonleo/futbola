@@ -2,7 +2,7 @@
 
 ## Destino e limites desta preparação
 
-O responsável informou https://github.com/yonleo/futbola como repositório do projeto. O conteúdo, branch padrão, privacidade e permissões não foram consultados nesta tarefa. A visão montada da pasta Brasfoot não apresentou `.git`, portanto a conexão precisa ser conferida no terminal local do computador. Não foi feita publicação nem alteração de histórico. Este guia não autoriza enviar todo o diretório sem revisão.
+O responsável confirmou https://github.com/yonleo/futbola, público. Em 15/12/2026, foi clonado em Documents/futbola, preservando a pasta Brasfoot original. O código inicial foi publicado em setup/importacao-projeto; a integração está em feat/motor-detalhado-interface. Main permanece com README inicial até revisão/merge autorizado. Consulte PROGRESSO.md e o remoto real para o estado atual. Este guia não autoriza enviar todo o diretório sem revisão. Para instalação do zero no segundo computador, veja `docs/segundo-computador.md`.
 
 O Git transfere arquivos versionados, não o histórico de conversa ou a memória do Claude. `CLAUDE.md` contém regras duradouras; `PROGRESSO.md` é o resumo do estado e da passagem de trabalho. Os documentos técnicos detalham contratos e decisões. Todas as pessoas devem abrir a pasta do mesmo repositório no Claude Code e usar sua própria conta GitHub, com acesso de colaborador aceito.
 

@@ -110,6 +110,8 @@ export interface DetailedCareer {
   results: Record<string, DetailedResult>;
   players: Record<string, PlayerCareerRecord>;
   tactics: Tactics;
+  lineup?: string[];
+  restedRound?: number;
 }
 export interface DetailedRound {
   stateVersion: 2;

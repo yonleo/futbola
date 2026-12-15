@@ -8,7 +8,7 @@ O repositório público não inclui ZIP, base gerada com escudos, referências a
 
 Execute `npm run dev` e abra o endereço local do Vite. Esta é a interface principal: abas Clube, Elenco & Tática, Rodada, Campeonatos & Ligas e Mercado, tabelas ordenáveis e painéis retrô próprios. Jogar rodada simula direto; Acompanhar ao vivo permite pausar, avançar minuto e finalizar. O mini-placar e o estado persistem ao consultar outras abas.
 
-Durante uma rodada ativa não é possível alterar escalação nem salvar/carregar/trocar carreira: finalize a rodada antes de exportar. Fechar/recarregar aceitando sair perde o progresso não exportado; não existe salvamento automático. Mercado permite consultar e filtrar os atletas, ainda sem negociações. Lesões/cartões/fadiga não são simulados nem exibidos como badges falsos.
+Durante uma rodada ativa não é possível alterar escalação nem salvar/carregar/trocar carreira: finalize a rodada antes de exportar. Fechar/recarregar aceitando sair perde o progresso não exportado; não existe salvamento automático. Mercado permite consultar e filtrar os atletas, ainda sem negociações. No clássico não há lesões/cartões/fadiga. Ao ativar o motor detalhado, energia, cartões, suspensões e substituições passam a ser simulados e exibidos de verdade; lesões continuam fora do escopo.
 
 Validação deste redesign: `npm run check` passou com 20 testes e build; smoke do HTML passou; os 6 testes reais de navegador passaram em desenvolvimento e produção, com repetição de produção após ajuste mobile. Permanecem avisos não bloqueantes de comentários do Zod e bundle de aproximadamente 705 kB. Arquitetura, decisões e limites: `docs/frontend-retro90s.md`. Inventário exato: `docs/arquivos-frontend-retro90s.md`.
 
@@ -53,7 +53,7 @@ O incremento inicial não adicionava acompanhamento ao vivo; a reorganização r
 
 ## Motor detalhado — API de domínio
 
-A nova API `detailed-1` oferece táticas/estilos/formações, decisões e substituições ao vivo, acréscimos, IA, energia/cartões, estatísticas, série de momentum e notas originais. É uma evolução do domínio, ainda não conectada aos controles/tabelas do React. A interface e os saves existentes continuam em `mvp-1`, sem mudança silenciosa de regras.
+A nova API `detailed-1` oferece táticas/estilos/formações, decisões e substituições ao vivo, acréscimos, IA, energia/cartões, estatísticas, série de momentum e notas originais. Está conectada ao React por **Ativar motor detalhado**, com confirmação explícita, mantendo o clássico e seus saves sem conversão automática. Há decisões, cinco trocas, campo 2D, estatísticas, fluxo, notas/MVP e artilharia. Guia e limites em `docs/interface-detalhada.md`; instalação em outro computador em `docs/segundo-computador.md`.
 
 Para demonstrar uma rodada completa pela API pública, execute `node --import tsx scripts/demo-detailed.ts`. A migração é explícita (`migrateCareer`), com save próprio `encodeDetailedSave`/`decodeDetailedSave`. Detalhes, regras provisórias e limitações: `docs/motor-detalhado.md`.
 

@@ -4,15 +4,21 @@ import { MENTALITIES, POSITIONS, SLOTS } from '../domain/types';
 import RetroPanel from '../components/layout/RetroPanel';
 import RetroTable from '../components/layout/RetroTable';
 
+import type { DetailedCareer } from '../domain/detailedTypes';
+import { FORMATIONS, type Tactics } from '../domain/tactics';
+import TacticsControls from '../components/detailed/TacticsControls';
+
 const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
 const forceHelp = 'Atributos gerados para a simulação deste MVP; não representam uma avaliação real dos jogadores.';
 const potentialHelp = 'Potencial informado no banco Brasfoot Next 2027; não é a força atual do jogador.';
 
-export default function SquadTacticsScreen({ career, onChange, locked }: {
-  career: Career; onChange: (career: Career) => void; locked: boolean;
+export default function SquadTacticsScreen({ career, onChange, locked, detailed, onTactics }: {
+  detailed?: DetailedCareer | null; onTactics?: (tactics: Tactics) => void; career: Career; onChange: (career: Career) => void; locked: boolean;
 }) {
   const club = career.clubs.find(item => item.id === career.managedClubId);
   if (!club) return <p className="error" role="alert">Clube da carreira não encontrado.</p>;
+  const slots = detailed ? FORMATIONS[detailed.tactics.formation].map(slot => slot.position) : SLOTS;
+  const availableClub = { ...club, players: club.players.filter(player => !detailed?.players[player.id].suspendedGames) };
   const lineupError = validateLineup(club, career.lineup);
   const playerName = (a: Player, b: Player) => a.name.localeCompare(b.name, 'pt-BR');
   const positionOrder = Object.keys(POSITIONS);
@@ -21,18 +27,18 @@ export default function SquadTacticsScreen({ career, onChange, locked }: {
     if (locked) return;
     const player = club!.players.find(item => item.id === id);
     if (!player || career.lineup.some((value, slot) => value === id && slot !== index)) return;
-    if ((SLOTS[index] === 'GK') !== (player.position === 'GK')) return;
+    if ((slots[index] === 'GK') !== (player.position === 'GK')) return;
     onChange({ ...career, lineup: career.lineup.map((value, slot) => slot === index ? id : value) });
   }
   return <div className="squad-layout">
-    <RetroPanel title="Escalação 4-3-3" className="lineup-section">
+    <RetroPanel title={`Escalação ${detailed?.tactics.formation ?? '4-3-3'}`} className="lineup-section">
       <fieldset disabled={locked} className="lineup-fields">
         <legend className="sr-only">Titulares e tática</legend>
-        {SLOTS.map((position, index) => {
+        {slots.map((position, index) => {
           const eligible = club.players.filter(player => position === 'GK' ? player.position === 'GK' : player.position !== 'GK');
           const matching = eligible.filter(player => player.position === position).sort((a, b) => b.overall - a.overall || playerName(a, b));
           const others = eligible.filter(player => player.position !== position).sort(playerName);
-          const option = (player: Player) => <option key={player.id} value={player.id} disabled={career.lineup.some((id, slot) => id === player.id && slot !== index)}>
+          const option = (player: Player) => <option key={player.id} value={player.id} disabled={!!detailed?.players[player.id].suspendedGames || career.lineup.some((id, slot) => id === player.id && slot !== index)}>
             {player.name} · {POSITIONS[player.position]} · {number.format(player.overall)}
           </option>;
           return <div className="lineup-row" key={index}>
@@ -44,11 +50,11 @@ export default function SquadTacticsScreen({ career, onChange, locked }: {
             </select>
           </div>;
         })}
-        <button type="button" className="auto-lineup" onClick={() => onChange({ ...career, lineup: autoLineup(club) })}>Autoescalar</button>
-        <label className="tactic-label" htmlFor="mentality">Tática</label>
+        <button type="button" className="auto-lineup" onClick={() => onChange({ ...career, lineup: autoLineup(availableClub) })}>Autoescalar</button>
+        {detailed && onTactics ? <TacticsControls value={detailed.tactics} onChange={onTactics} disabled={locked} idPrefix="pregame" /> : <><label className="tactic-label" htmlFor="mentality">Tática</label>
         <select id="mentality" value={career.mentality} onChange={event => onChange({ ...career, mentality: event.target.value as Mentality })}>
           {(Object.keys(MENTALITIES) as Mentality[]).map(mentality => <option value={mentality} key={mentality}>{MENTALITIES[mentality]}</option>)}
-        </select>
+        </select></>}
       </fieldset>
       {lineupError && <p className="error" role="alert">{lineupError}</p>}
     </RetroPanel>
@@ -61,6 +67,7 @@ export default function SquadTacticsScreen({ career, onChange, locked }: {
         columns={[
           { key: 'name', label: 'Nome', value: player => player.name, render: player => <>{player.name}{career.lineup.includes(player.id) && <span className="starter" title="Titular"><span aria-hidden="true">T</span><span className="sr-only"> — titular</span></span>}</> },
           { key: 'position', label: 'Posição', value: player => POSITIONS[player.position] },
+          ...(detailed ? [{ key: 'energy', label: 'Energia', numeric: true, value: (player: Player) => Math.round(detailed.players[player.id].energy), render: (player: Player) => `${Math.round(detailed.players[player.id].energy)}%` }, { key: 'suspended', label: 'Suspensão', numeric: true, value: (player: Player) => detailed.players[player.id].suspendedGames }] : []),
           { key: 'age', label: 'Idade', numeric: true, value: player => player.age },
           { key: 'overall', label: 'Força simulada', numeric: true, value: player => player.overall, render: player => <span title={forceHelp}>{number.format(player.overall)}</span> },
           { key: 'potential', label: 'Potencial (fonte)', numeric: true, value: player => player.potential, render: player => <span title={potentialHelp}>{number.format(player.potential)}</span> },

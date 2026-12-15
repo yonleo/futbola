@@ -21,9 +21,9 @@ React é a UI principal. `standalone.ts` e seu CSS/HTML continuam como alternati
 
 ## Navegação e dados reais
 
-Cabeçalho/abas ficam sticky em um único bloco; o mini-placar existe apenas durante sessão ativa e permite voltar à rodada. Ao mudar de aba, relógio e RNG continuam; a pausa continua pausada. Competições e Mercado conservam estado de consulta entre abas, sem desabilitar sua consulta durante o jogo. Escalação fica bloqueada enquanto a rodada está ativa; ainda não há comandos táticos/substituições em partida.
+Cabeçalho/abas ficam sticky em um único bloco; o mini-placar existe apenas durante sessão ativa e permite voltar à rodada. Ao mudar de aba, relógio e RNG continuam; a pausa continua pausada. Competições e Mercado conservam estado de consulta entre abas, sem desabilitar sua consulta durante o jogo. Escalação pré-jogo fica bloqueada enquanto a rodada está ativa. Após ativação explícita de detailed-1, há comandos táticos e substituições durante a partida; consulte `docs/interface-detalhada.md`.
 
-Tabela de classificação preserva ranking esportivo ao ordenar uma coluna. Mercado é consulta real dos atletas da carreira com filtros por nome/posição/clube e ordenação: não há comprar/vender, preço, orçamento ou negociação fictícios. Lesão, cartões e cansaço não existem no domínio, portanto não foram inventados badges dessas condições; o badge T informa titular de verdade.
+Tabela de classificação preserva ranking esportivo ao ordenar uma coluna. Mercado é consulta real dos atletas da carreira com filtros por nome/posição/clube e ordenação: não há comprar/vender, preço, orçamento ou negociação fictícios. No marco clássico não existiam lesão, cartões ou cansaço; não foram inventados badges. A integração detailed-1 posterior exibe energia e suspensão reais, mas não lesões; o badge T informa titular de verdade.
 
 ## Rodada ao vivo e compatibilidade
 
@@ -31,7 +31,7 @@ Tabela de classificação preserva ranking esportivo ao ordenar uma coluna. Merc
 
 O temporizador chama passos a cada 650 ms; esse intervalo é apresentação e não um relógio esportivo real. Não há catch-up por tempo de parede: aba/janela em segundo plano pode sofrer throttling sem alterar sequência de eventos. Pausar/continuar e passo manual preservam a seed. O teste de domínio compara a rodada inteira acompanhada e rápida.
 
-A carreira e formato de save continuam `schemaVersion: 1`, `engineVersion: mvp-1`. Durante sessão, Salvar/Carregar/Nova carreira são bloqueados, há aviso nativo de saída e a exportação deve aguardar conclusão. Não se exporta um save parcial enganoso. Recarregar/fechar e aceitar sair descarta o progresso não exportado, inclusive sessão; não foi introduzido armazenamento automático. Importar snapshot de partida permanece fora do contrato público.
+Carreiras clássicas mantêm `schemaVersion: 1`, `engineVersion: mvp-1`; carreiras explicitamente migradas usam save v2/detailed-1, com codec próprio. Durante sessão, Salvar/Carregar/Nova carreira são bloqueados, há aviso nativo de saída e a exportação deve aguardar conclusão. Não se exporta um save parcial enganoso. Recarregar/fechar e aceitar sair descarta o progresso não exportado, inclusive sessão; não foi introduzido armazenamento automático. Importar snapshot de partida permanece fora do contrato público.
 
 ## Validação
 

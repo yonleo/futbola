@@ -26,7 +26,7 @@ export function startRound(career: DetailedCareer): DetailedRound {
       const home = eligibleClub(career.origin.clubs.find(club => club.id === fixture.homeId)!, career);
       const away = eligibleClub(career.origin.clubs.find(club => club.id === fixture.awayId)!, career);
       const ownHome = home.id === career.origin.managedClubId, ownAway = away.id === career.origin.managedClubId;
-      const originalLineup = career.origin.lineup;
+      const originalLineup = career.lineup ?? career.origin.lineup;
       const ownLineup = (club: Club) => originalLineup.every(id => club.players.some(player => player.id === id)) ? [...originalLineup] : autoLineup(club);
       return { fixtureId: fixture.id, state: startDetailedMatch(home, away, {
         seed: hash(`${career.origin.seed}:${fixture.id}`), initialEnergy: energy,
@@ -98,6 +98,11 @@ export function recoverPlayers(career: DetailedCareer, days: number): DetailedCa
   const next = structuredClone(career);
   for (const record of Object.values(next.players)) record.energy = Math.min(100, record.energy + days * 8);
   return next;
+}
+// Agenda provisória explícita: uma recuperação de três dias por rodada, inclusive folga.
+export function prepareNextRound(career: DetailedCareer): DetailedCareer {
+  if (career.restedRound === career.round) return career;
+  return { ...recoverPlayers(career, 3), restedRound: career.round };
 }
 export function detailedStandings(career: DetailedCareer): Standing[] {
   const table = new Map(standings(career.origin).map(row => [row.clubId, structuredClone(row)]));

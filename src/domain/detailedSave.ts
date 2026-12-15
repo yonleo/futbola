@@ -14,7 +14,7 @@ const result = z.object({ homeGoals: count, awayGoals: count, homeStats: stat, a
   seed: z.number().int().min(0).max(4294967295), momentumByMinute: z.array(z.object({ minute: z.number().int().min(1).max(97), value: z.number().int().min(-100).max(100), eventIds: z.array(id).max(100) })).min(93).max(97),
   ratings: z.record(id, rating), mvp: z.object({ playerId: id, rating }).nullable() });
 const schema = z.object({ schemaVersion: z.literal(2), engineVersion: z.literal('detailed-1'), origin: z.unknown(), round: z.number().int().min(1).max(63),
-  results: z.record(id, result), tactics: z.unknown(),
+  results: z.record(id, result), tactics: z.unknown(), lineup: z.array(id).length(11).optional(), restedRound: z.number().int().min(1).max(63).optional(),
   players: z.record(id, z.object({ energy: percent, goals: count, assists: count, yellowCards: count, redCards: count, suspendedGames: count, yellowCycle: z.number().int().min(0).max(2) })) });
 function fail(): never { throw new Error('Save detailed-1 inconsistente.'); }
 function validateResult(r: DetailedResult, homeId: string, awayId: string, roster: Map<string, string>) {
@@ -55,6 +55,11 @@ export function decodeDetailedSave(text: string): DetailedCareer {
   const career: DetailedCareer = { ...parsed.data, origin, tactics: validateTactics(parsed.data.tactics) };
   const roster = new Map(origin.clubs.flatMap(club => club.players.map(player => [player.id, club.id] as const)));
   if (roster.size !== Object.keys(career.players).length || [...roster.keys()].some(id => !career.players[id])) fail();
+  const selected = career.lineup ?? origin.lineup;
+  if (new Set(selected).size !== 11 || selected.some(id => roster.get(id) !== origin.managedClubId)) fail();
+  const ownPlayers = origin.clubs.find(club => club.id === origin.managedClubId)!.players;
+  if (ownPlayers.find(player => player.id === selected[0])?.position !== 'GK' || selected.slice(1).some(id => ownPlayers.find(player => player.id === id)?.position === 'GK')) fail();
+  if (career.restedRound !== undefined && career.restedRound > career.round) fail();
   const maximumRound = Math.max(...origin.fixtures.map(fixture => fixture.round));
   if (career.round < origin.round || career.round > maximumRound + 1) fail();
   const expected = origin.fixtures.filter(fixture => fixture.round >= origin.round && fixture.round < career.round);

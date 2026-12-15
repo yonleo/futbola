@@ -4,7 +4,7 @@
 
 Pedido de 15/12/2026: táticas reais, substituições, fadiga, estatísticas detalhadas, fluxo por minuto e notas de ações. O motor é TypeScript puro, sem React/DOM, tempo de parede, Math.random ou efeitos de arquivo. As fórmulas são heurísticas originais/provisórias, não o algoritmo oficial de SofaScore, avaliações reais dos atletas ou calibração final de futebol.
 
-O motor `mvp-1` e os saves existentes continuam inalterados. `game.ts` preserva suas funções anteriores e reexporta entradas nomeadas do motor novo. O novo contrato está em `detailedTypes.ts`, também reexportado por tipos em `types.ts`; a migração é explícita em `migrateCareer`. O React e o HTML mínimo ainda usam o motor `mvp-1`. Esta entrega evolui a API de domínio: não afirma que controles detalhados, gráfico de momentum ou notas novas já aparecem na UI. A série pronta para um gráfico está no resultado, sem biblioteca visual no domínio.
+O motor `mvp-1` e os saves existentes continuam inalterados. `game.ts` preserva suas funções anteriores e reexporta entradas nomeadas do motor novo. O novo contrato está em `detailedTypes.ts`, também reexportado por tipos em `types.ts`; a migração é explícita em `migrateCareer`. O React oferece ativação explícita do motor detalhado, comandos ao vivo, estatísticas, gráfico e notas; ver `docs/interface-detalhada.md`. O HTML mínimo continua somente mvp-1. O domínio permanece sem biblioteca visual.
 
 ## Módulos
 

@@ -2,46 +2,98 @@ import { useEffect, useReducer, useRef, useState, type ChangeEvent } from 'react
 import { advanceRound, createCareer, validateLineup } from '../domain/game';
 import { startRoundSession, advanceRoundMinute, finishRoundSession, commitRoundSession, type RoundSession } from '../domain/round';
 import { decodeSave, encodeSave } from '../domain/save';
+import { decodeDetailedSave, encodeDetailedSave } from '../domain/detailedSave';
+import { migrateCareer, prepareNextRound, startRound, pauseRound, resumeRound, stepMinute, finishRound, commitRound, decideRound } from '../domain/roundSimulator';
+import { careerView } from '../domain/careerView';
+import type { DetailedCareer, DetailedRound, MatchCommand } from '../domain/detailedTypes';
+import type { Tactics } from '../domain/tactics';
 import type { Career, Dataset } from '../domain/types';
 import type { View } from '../components/layout/NavBar';
 
-interface State { career: Career | null; session: RoundSession | null; paused: boolean; dirty: boolean; busy: boolean; status: string; error: string }
-type Action = { type: 'replace'; career: Career; imported: boolean } | { type: 'change'; career: Career } |
-  { type: 'new' | 'quick' | 'startLive' | 'tick' | 'step' | 'pause' | 'resume' | 'finish' | 'saved' } |
+interface State { career: Career | null; detailed: DetailedCareer | null; session: RoundSession | null; detailedSession: DetailedRound | null; paused: boolean; dirty: boolean; busy: boolean; status: string; error: string }
+type Action = { type: 'replace'; career: Career | DetailedCareer; imported: boolean } | { type: 'change'; career: Career } |
+  { type: 'tactics'; tactics: Tactics } | { type: 'decision'; command: MatchCommand } |
+  { type: 'new' | 'migrate' | 'quick' | 'startLive' | 'tick' | 'step' | 'pause' | 'resume' | 'finish' | 'saved' } |
   { type: 'busy'; value: boolean } | { type: 'error'; error: unknown };
-const initial: State = { career: null, session: null, paused: true, dirty: false, busy: false, status: '', error: '' };
-function completed(state: State, career: Career): State {
+const initial: State = { career: null, detailed: null, session: null, detailedSession: null, paused: true, dirty: false, busy: false, status: '', error: '' };
+const active = (state: State) => !!(state.session || state.detailedSession);
+function completed(state: State, source: Career | DetailedCareer): State {
+  const detailed = source.schemaVersion === 2 ? prepareNextRound(source) : null;
+  const career = detailed ? careerView(detailed) : source as Career;
   const round = career.round - 1;
   const own = career.fixtures.find(f => f.round === round && [f.homeId, f.awayId].includes(career.managedClubId));
   const name = (id: string) => career.clubs.find(club => club.id === id)!.name;
-  return { ...state, career, session: null, paused: true, dirty: true, error: '',
+  return { ...state, career, detailed, session: null, detailedSession: null, paused: true, dirty: true, error: '',
     status: own?.result ? `Rodada ${round}: ${name(own.homeId)} ${own.result.homeGoals} × ${own.result.awayGoals} ${name(own.awayId)}.` : `Rodada ${round} concluída. Seu clube folgou.` };
 }
 function reducer(state: State, action: Action): State {
   try {
     switch (action.type) {
-      case 'replace': return state.session ? state : { ...initial, career: action.career, dirty: !action.imported, status: action.imported ? 'Carreira carregada.' : 'Carreira iniciada. Salve um arquivo para guardar seu progresso.' };
-      case 'new': return state.session || state.busy ? state : initial;
-      case 'change': return state.session || state.busy ? state : { ...state, career: action.career, dirty: true, error: '', status: '' };
+      case 'replace': {
+        if (active(state)) return state;
+        const detailed = action.career.schemaVersion === 2 ? action.career : null;
+        return { ...initial, detailed, career: detailed ? careerView(detailed) : action.career as Career, dirty: !action.imported, status: action.imported ? 'Carreira carregada.' : 'Carreira iniciada. Salve um arquivo para guardar seu progresso.' };
+      }
+      case 'new': return active(state) || state.busy ? state : initial;
+      case 'migrate': {
+        if (!state.career || state.detailed || active(state) || state.busy) return state;
+        const detailed = prepareNextRound(migrateCareer(state.career));
+        return { ...state, detailed, career: careerView(detailed), dirty: true, error: '', status: 'Motor detalhado ativado. Os próximos arquivos usam save v2; o histórico antigo foi preservado.' };
+      }
+      case 'change': {
+        if (active(state) || state.busy) return state;
+        const detailed = state.detailed ? { ...state.detailed, lineup: [...action.career.lineup] } : null;
+        return { ...state, detailed, career: detailed ? careerView(detailed) : action.career, dirty: true, error: '', status: '' };
+      }
+      case 'tactics': {
+        if (!state.detailed || active(state) || state.busy) return state;
+        const detailed = { ...state.detailed, tactics: action.tactics };
+        return { ...state, detailed, career: careerView(detailed), dirty: true, error: '', status: '' };
+      }
+      case 'decision': {
+        if (!state.detailedSession || !state.career) return state;
+        const match = state.detailedSession.matches.find(item => [item.state.home.id, item.state.away.id].includes(state.career!.managedClubId));
+        if (!match) return state;
+        return { ...state, detailedSession: decideRound(state.detailedSession, { fixtureId: match.fixtureId, command: action.command }), dirty: true, error: '', status: 'Decisão aplicada à partida.' };
+      }
       case 'busy': return { ...state, busy: action.value };
       case 'error': throw action.error;
       case 'saved': return { ...state, dirty: false, error: '', status: 'Arquivo gerado. Confira o download.' };
-      case 'quick': return !state.career || state.session || state.busy ? state : completed(state, advanceRound(state.career));
-      case 'startLive': return !state.career || state.session || state.busy ? state : { ...state, session: startRoundSession(state.career), paused: false, dirty: true, status: 'Rodada ao vivo iniciada. Você pode consultar as outras abas.', error: '' };
-      case 'pause': return { ...state, paused: true };
-      case 'resume': return { ...state, paused: false };
-      case 'tick': if (state.paused) return state; // Ticks enfileirados após Pausar não avançam.
-      // fall through: o passo manual só é permitido durante a pausa.
-      case 'step':
+      case 'quick': {
+        if (!state.career || active(state) || state.busy) return state;
+        if (!state.detailed) return completed(state, advanceRound(state.career));
+        const detailed = prepareNextRound(state.detailed);
+        return completed(state, commitRound(detailed, finishRound(startRound(detailed))));
+      }
+      case 'startLive': {
+        if (!state.career || active(state) || state.busy) return state;
+        const detailed = state.detailed ? prepareNextRound(state.detailed) : null;
+        return { ...state, detailed, career: detailed ? careerView(detailed) : state.career,
+          session: detailed ? null : startRoundSession(state.career), detailedSession: detailed ? startRound(detailed) : null,
+          paused: false, dirty: true, status: 'Rodada ao vivo iniciada. Você pode consultar as outras abas.', error: '' };
+      }
+      case 'pause': return { ...state, paused: true, detailedSession: state.detailedSession ? pauseRound(state.detailedSession) : null };
+      case 'resume': return { ...state, paused: false, detailedSession: state.detailedSession ? resumeRound(state.detailedSession) : null };
+      case 'tick': if (state.paused) return state;
+      // Passo manual retoma somente para avançar um minuto e volta à pausa.
+      case 'step': {
         if (action.type === 'step' && !state.paused) return state;
-        if (!state.career || !state.session) return state;
-        { const session = advanceRoundMinute(state.session);
-          return session.minute === 90 ? completed(state, commitRoundSession(state.career, session)) : { ...state, session };
+        if (!state.career) return state;
+        if (state.detailed && state.detailedSession) {
+          const session = stepMinute(resumeRound(state.detailedSession));
+          return session.status === 'finished' ? completed(state, commitRound(state.detailed, session)) : { ...state, detailedSession: state.paused ? pauseRound(session) : session };
         }
-      case 'finish': return !state.career || !state.session ? state : completed(state, commitRoundSession(state.career, finishRoundSession(state.session)));
+        if (!state.session) return state;
+        const session = advanceRoundMinute(state.session);
+        return session.minute === 90 ? completed(state, commitRoundSession(state.career, session)) : { ...state, session };
+      }
+      case 'finish': {
+        if (state.detailed && state.detailedSession) return completed(state, commitRound(state.detailed, finishRound(state.detailedSession)));
+        return !state.career || !state.session ? state : completed(state, commitRoundSession(state.career, finishRoundSession(state.session)));
+      }
     }
   } catch (reason) {
-    return { ...state, paused: true, error: reason instanceof Error ? reason.message : 'Não foi possível concluir. Tente novamente.', status: '' };
+    return { ...state, paused: true, detailedSession: state.detailedSession ? pauseRound(state.detailedSession) : null, error: reason instanceof Error ? reason.message : 'Não foi possível concluir. Tente novamente.', status: '' };
   }
 }
 export function useCareerController(dataset: Dataset) {
@@ -51,40 +103,45 @@ export function useCareerController(dataset: Dataset) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const current = useRef(state); current.current = state;
+  const isActive = active(state);
   useEffect(() => {
-    if (!state.dirty && !state.session) return;
+    if (!state.dirty && !isActive) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [state.dirty, !!state.session]);
+  }, [state.dirty, isActive]);
   useEffect(() => {
-    if (!state.session || state.paused) return;
-    // O relógio independe da tela: trocar de aba não recria a partida.
+    if (!isActive || state.paused) return;
     const timer = window.setInterval(() => dispatch({ type: 'tick' }), 650);
     return () => window.clearInterval(timer);
-  }, [!!state.session, state.paused]);
+  }, [isActive, state.paused]);
   useEffect(() => { if (state.career) setGamesRound(Math.max(1, state.career.round - 1)); }, [state.career?.round]);
   const focusHeading = () => requestAnimationFrame(() => headingRef.current?.focus());
   const fail = (error: unknown) => dispatch({ type: 'error', error });
   function start(id: string) {
-    if (state.session || state.busy) return;
+    if (isActive || state.busy) return;
     try {
       const career = createCareer(dataset, id, crypto.getRandomValues(new Uint32Array(1))[0]);
       dispatch({ type: 'replace', career, imported: false }); setView('squad'); setGamesRound(1); focusHeading();
     } catch (reason) { fail(reason); }
   }
+  function migrate() {
+    if (!state.career || state.detailed || isActive || state.busy) return;
+    if (window.confirm('Ativar o motor detalhado nesta carreira? O histórico será preservado, mas os novos saves serão v2, sem conversão de volta. Exporte antes um backup clássico se quiser mantê-lo.')) dispatch({ type: 'migrate' });
+  }
   function newCareer() {
-    if (state.session || state.busy || !window.confirm(state.dirty ? 'Abandonar a carreira? Há progresso não exportado.' : 'Sair desta carreira e escolher outro clube?')) return;
+    if (isActive || state.busy || !window.confirm(state.dirty ? 'Abandonar a carreira? Há progresso não exportado.' : 'Sair desta carreira e escolher outro clube?')) return;
     dispatch({ type: 'new' }); setView('squad'); focusHeading();
   }
   function save() {
-    if (!state.career || state.busy || state.session) return;
+    if (!state.career || state.busy || isActive) return;
     try {
-      const blob = new Blob([encodeSave(state.career)], { type: 'application/json' });
-      if (blob.size > 8 * 1024 * 1024) throw new Error('O arquivo excede o limite de 8 MB.');
+      const blob = new Blob([state.detailed ? encodeDetailedSave(state.detailed) : encodeSave(state.career)], { type: 'application/json' });
+      const limit = state.detailed ? 32 : 8;
+      if (blob.size > limit * 1024 * 1024) throw new Error(`O arquivo excede o limite de ${limit} MB.`);
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a'); anchor.href = url;
-      anchor.download = `brasfoot-${state.career.competition.season}-rodada-${state.career.round - 1}.json`;
+      anchor.download = `brasfoot-${state.detailed ? 'detalhado-' : ''}${state.career.competition.season}-rodada-${state.career.round - 1}.json`;
       document.body.appendChild(anchor); anchor.click(); anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
       dispatch({ type: 'saved' });
@@ -92,23 +149,28 @@ export function useCareerController(dataset: Dataset) {
   }
   async function load(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]; event.target.value = '';
-    if (!file || state.busy || state.session) return;
-    if (file.size > 8 * 1024 * 1024) { fail(new Error('Arquivo muito grande. Escolha um save JSON de até 8 MB.')); return; }
+    if (!file || state.busy || isActive) return;
+    if (file.size > 32 * 1024 * 1024) { fail(new Error('Arquivo muito grande. Escolha um save JSON de até 32 MB (clássico: 8 MB).')); return; }
     dispatch({ type: 'busy', value: true });
     try {
-      const career = decodeSave(await file.text());
+      const text = await file.text();
+      const version: unknown = JSON.parse(text);
+      const career = version && typeof version === 'object' && 'schemaVersion' in version && version.schemaVersion === 2 ? decodeDetailedSave(text) : decodeSave(text);
       const latest = current.current;
-      if (latest.session) return;
+      if (active(latest)) return;
       if (latest.career && !window.confirm(latest.dirty ? 'Substituir a carreira pelo arquivo? Há progresso não exportado.' : 'Substituir a carreira atual pelo arquivo?')) return;
       dispatch({ type: 'replace', career, imported: true }); setView('squad'); setGamesRound(Math.max(1, career.round - 1)); focusHeading();
     } catch (reason) { fail(reason); }
     finally { dispatch({ type: 'busy', value: false }); }
   }
   const club = state.career?.clubs.find(club => club.id === state.career?.managedClubId);
-  return { ...state, view, setView, gamesRound, setGamesRound, headingRef, fileInput, club,
-    lineupError: state.career && club ? validateLineup(club, state.career.lineup) : null,
-    start, newCareer, save, load,
+  const suspensionError = state.detailed && state.career?.lineup.some(id => state.detailed!.players[id].suspendedGames > 0) ? 'Há jogador suspenso entre os titulares. Troque-o ou use Autoescalar.' : null;
+  return { ...state, active: isActive, view, setView, gamesRound, setGamesRound, headingRef, fileInput, club,
+    lineupError: state.career && club ? validateLineup(club, state.career.lineup) || suspensionError : null,
+    start, migrate, newCareer, save, load,
     changeCareer: (career: Career) => dispatch({ type: 'change', career }),
+    changeTactics: (tactics: Tactics) => dispatch({ type: 'tactics', tactics }),
+    decision: (command: MatchCommand) => dispatch({ type: 'decision', command }),
     quickRound: () => dispatch({ type: 'quick' }),
     startLive: () => { dispatch({ type: 'startLive' }); setView('round'); },
     pause: () => dispatch({ type: 'pause' }), resume: () => dispatch({ type: 'resume' }),
