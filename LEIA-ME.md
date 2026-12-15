@@ -1,0 +1,66 @@
+# Brasfoot Local — MVP 0.1
+
+## Preparação desta cópia Git
+
+O repositório público não inclui ZIP, base gerada com escudos, referências antigas ou builds. Antes de compilar/jogar, siga `docs/dados-locais.md` para provisionar os dados localmente. Os números de testes/resultados históricos referem-se à base 2027.15 documentada; não são garantia para uma base diferente. O README remoto original foi preservado.
+
+## Interface principal retrô (React)
+
+Execute `npm run dev` e abra o endereço local do Vite. Esta é a interface principal: abas Clube, Elenco & Tática, Rodada, Campeonatos & Ligas e Mercado, tabelas ordenáveis e painéis retrô próprios. Jogar rodada simula direto; Acompanhar ao vivo permite pausar, avançar minuto e finalizar. O mini-placar e o estado persistem ao consultar outras abas.
+
+Durante uma rodada ativa não é possível alterar escalação nem salvar/carregar/trocar carreira: finalize a rodada antes de exportar. Fechar/recarregar aceitando sair perde o progresso não exportado; não existe salvamento automático. Mercado permite consultar e filtrar os atletas, ainda sem negociações. Lesões/cartões/fadiga não são simulados nem exibidos como badges falsos.
+
+Validação deste redesign: `npm run check` passou com 20 testes e build; smoke do HTML passou; os 6 testes reais de navegador passaram em desenvolvimento e produção, com repetição de produção após ajuste mobile. Permanecem avisos não bloqueantes de comentários do Zod e bundle de aproximadamente 705 kB. Arquitetura, decisões e limites: `docs/frontend-retro90s.md`. Inventário exato: `docs/arquivos-frontend-retro90s.md`.
+
+## Alternativa mínima sem instalar
+
+Abra `Jogar-Brasfoot.html` no Edge ou Chrome atualizado, diretamente pela pasta. Escolha um clube, inicie a carreira, ajuste os titulares e use Jogar rodada. Tabela e Jogos permitem consultar a competição. Use Salvar para baixar o JSON e Carregar para continuar. O progresso fica em memória: fechar ou recarregar sem exportar perde as mudanças. O aviso do navegador depende da política do navegador e de interação prévia.
+
+O arquivo é autossuficiente, sem CDN, servidor externo, conta ou instalação. Esta entrega alternativa usa uma interface DOM simples sobre o mesmo domínio e save do projeto React. Conserva apenas as telas mínimas: não inclui o redesign retrô, Mercado ou acompanhamento ao vivo; novas telas ficam somente no React. A compatibilidade de export/import entre as duas interfaces foi testada no Edge real. Não confundir o HTML com um build React.
+
+## Desenvolver localmente com React
+
+Use Node.js 22 LTS ou superior compatível e abra o terminal na pasta do projeto. Execute `npm install`, depois `npm run check` e `npm run dev`. Abra o endereço localhost exibido pelo Vite. A instalação precisa de acesso ao registro npm; jogar depois não depende de conexão. O servidor usa somente loopback, não fica exposto à rede por padrão.
+
+`npm run test` executa testes do domínio e do importador. `npm run import:data` regenera o recorte a partir do ZIP preservado e valida o contrato de save antes de escrever. `npm run build:standalone` atualiza o HTML autossuficiente. `npm run test:standalone` regenera o HTML e executa um smoke test com DOM simulado. `npm run build` verifica tipos e compila React/Vite; `npm run preview` serve esse build localmente.
+
+## Conteúdo e limites
+
+O MVP tem 20 clubes, 648 jogadores, escalação 4-3-3, três posturas, 38 rodadas, 380 partidas, gols, estatísticas, classificação e conclusão de uma temporada. A liga é um recorte dos 20 clubes brasileiros de maior `level` no pacote, não a composição oficial da Série A. O banco fornecido se identifica como Brasfoot Next 2027, versão 2027.15. A data dos dados não equivale a verificação de atualização no mundo real.
+
+Força atual e atributos foram gerados para teste por regra determinística documentada, sem converter potencial em força atual. O motor inicial considera atributos, adequação posicional, setores, mando e postura; não contém ainda fase, entrosamento, moral, fadiga persistente, lesões, cartões, substituições ou acompanhamento interativo. O xG exibido é cálculo interno provisório, não modelo validado em futebol real.
+
+Mercado, patrocínios, TV/PPV, sócio-torcedor, naming rights, reputação viva completa e avanço para outra temporada permanecem no planejamento. O fim desta versão é o encerramento da primeira temporada, sem implementar acesso/rebaixamento. Não há salvamento automático no navegador nem acesso silencioso ao disco.
+
+## Verificação desta entrega
+
+Validação realizada em 14/12/2026 no Windows, com Node 26.15.0, npm 11.21.3 e Edge 159:
+
+- `npm run check`: 12 testes de domínio/importação, tipagem e build React/Vite passaram.
+- `npm run test:standalone`: HTML regenerado e 1 smoke test de temporada em DOM simulado passou.
+- `npm run test:browser`: 4 testes Playwright no Edge real passaram contra desenvolvimento e produção. Incluem pesquisa sem acentos, escalação/autoescalação/tática, 38 rodadas, tabela/detalhes, download e upload JSON, recarga, continuação idêntica, rejeição de inválidos sem perder estado, confirmações, aviso de saída, teclado, largura de 375 px e compatibilidade React/HTML.
+- `npm audit`: zero vulnerabilidades conhecidas após atualização de Zod e TOML. `package-lock.json` gerado e versões verificadas.
+
+Os testes de navegador usam Edge instalado; para outro sistema, ajuste `channel` em `playwright.config.ts`. Com `npm run dev` ativo, execute `npm run test:browser` em outro terminal. Para testar produção, use `npm run build`, inicie `npm run preview` e defina `BRASFOOT_TEST_URL=http://127.0.0.1:4173` no ambiente do teste. O servidor não é iniciado automaticamente pela suíte.
+
+Capturas desktop/mobile foram inspecionadas; não houve erro de console no fluxo completo. O build emite dois avisos de comentários/anotações internas do Zod removidas pelo Rollup, sem falha de compilação. O aviso de saída foi verificado por navegação cancelada; recarga após exportação foi verificada separadamente. Outros navegadores, celular físico e leitores de tela não foram testados. Consulte `docs/mvp-local.md`.
+
+## Incremento do motor por minuto — 15/12/2026
+
+O núcleo agora pode iniciar uma partida e avançá-la por minuto, com snapshot interno serializável e retomada do gerador aleatório. O modo rápido usa exatamente essas transições; os resultados anteriores foram preservados por regressão de 90 confrontos e saves. `npm run check` passou com 18 testes, tipagem e build; o HTML foi regenerado e seu smoke passou. Os 4 testes reais Edge foram repetidos e passaram em desenvolvimento e produção. Contrato e limites em `docs/motor-por-minuto.md`.
+
+O incremento inicial não adicionava acompanhamento ao vivo; a reorganização retrô posterior passou a oferecê-lo no React. O save continua sendo exportado somente entre rodadas, sem partida em andamento. Não houve alteração de fórmulas, coeficientes ou formato dos saves existentes.
+
+## Motor detalhado — API de domínio
+
+A nova API `detailed-1` oferece táticas/estilos/formações, decisões e substituições ao vivo, acréscimos, IA, energia/cartões, estatísticas, série de momentum e notas originais. É uma evolução do domínio, ainda não conectada aos controles/tabelas do React. A interface e os saves existentes continuam em `mvp-1`, sem mudança silenciosa de regras.
+
+Para demonstrar uma rodada completa pela API pública, execute `node --import tsx scripts/demo-detailed.ts`. A migração é explícita (`migrateCareer`), com save próprio `encodeDetailedSave`/`decodeDetailedSave`. Detalhes, regras provisórias e limitações: `docs/motor-detalhado.md`.
+
+## Continuar no Claude Code
+
+Abra esta pasta e peça: “Leia CLAUDE.md e docs/mvp-local.md. Instale as dependências do novo MVP, execute npm run check e npm run test:standalone e valide a aplicação no navegador. Corrija bloqueadores desse marco antes de adicionar funcionalidades. Não execute scripts do legado nem use saves pessoais.”
+
+## Créditos
+
+Dados de Brasfoot Next: https://github.com/Brasfoot-Next/database, pacote 2027.15 fornecido pelo usuário. Dados sob CC BY-SA 4.0, com licença integral em `public/dados/LICENSE.txt` e incorporada ao HTML. O recorte e os atributos de teste são adaptações; não representam avaliação oficial dos atletas. Nomes, escudos, marcas e demais elementos pertencem a seus titulares. Verificar permissões antes de distribuição pública.

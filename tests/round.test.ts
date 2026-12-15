@@ -1,0 +1,32 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import data from '../src/data/brazil-mvp.json';
+import type { Dataset } from '../src/domain/types';
+import { createCareer, advanceRound } from '../src/domain/game';
+import { startRoundSession, advanceRoundMinute, finishRoundSession, commitRoundSession } from '../src/domain/round';
+import { encodeSave, decodeSave } from '../src/domain/save';
+const dataset = data as Dataset;
+test('rodada por minuto equivale ao avanço rápido e comita apenas uma vez', () => {
+  const career = createCareer(dataset, dataset.clubs[0].id, 12345);
+  const before = JSON.stringify(career);
+  let session = startRoundSession(career);
+  for (let minute = 0; minute < 45; minute++) session = advanceRoundMinute(session);
+  const snapshot = JSON.stringify(session);
+  assert.throws(() => commitRoundSession(career, session), /incompleta/);
+  const final = finishRoundSession(session);
+  assert.equal(JSON.stringify(session), snapshot);
+  const next = commitRoundSession(career, final);
+  assert.deepEqual(next, advanceRound(career));
+  assert.equal(JSON.stringify(career), before);
+  assert.deepEqual(decodeSave(encodeSave(next)), next);
+  assert.throws(() => commitRoundSession(next, final), /já processada/);
+  assert.throws(() => advanceRoundMinute(final), /terminou/);
+});
+test('sessão de rodada respeita folga, tática e ordem de processamento', () => {
+  const small = { ...dataset, clubs: dataset.clubs.slice(0, 3) };
+  const career = { ...createCareer(small, small.clubs[0].id, 0), mentality: 'attacking' as const };
+  const session = finishRoundSession(startRoundSession(career));
+  assert.deepEqual(commitRoundSession(career, session), advanceRound(career));
+  const broken = { ...session, matches: [] };
+  assert.throws(() => commitRoundSession(career, broken), /inconsistente/);
+});

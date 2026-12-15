@@ -1,0 +1,39 @@
+node_modules/
+dist/
+test-results/
+playwright-report/
+*.log
+*.tsbuildinfo
+
+# Credenciais e configuração pessoal (não ignore exemplos sem segredos)
+.env
+.env.*
+!.env.example
+!.env.sample
+*.pem
+*.key
+*.p12
+*.pfx
+.npmrc
+.claude/settings.local.json
+.claude/launch.json
+
+# Carreiras e bancos pessoais; fixtures sintéticas ficam em tests/
+/saves/
+/backups-pessoais/
+/brasfoot-rodada-*.json
+/brasfoot-*-rodada-*.json
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3
+
+# Referências de terceiros, entradas locais e saídas geradas
+/referencias/
+/src/data/*.json
+/docs/importacao-mvp.json
+/Jogar-Brasfoot.html
+
+# Arquivos do sistema
+.DS_Store
+Thumbs.db

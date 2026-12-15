@@ -1,0 +1,118 @@
+import { autoLineup, standings } from './game';
+import { hash } from './random';
+import { DEFAULT_TACTICS } from './tactics';
+import { startDetailedMatch, stepMinute as stepMatchMinute, applyMatchDecision, pauseMatch, resumeMatch } from './matchEngine';
+import type { Career, Club, Standing } from './types';
+import type { DetailedCareer, DetailedRound, PlayerCareerRecord, RoundDecision } from './detailedTypes';
+export type { DetailedCareer, DetailedRound, RoundDecision } from './detailedTypes';
+
+// Todas as entradas vêm do contrato de carreira validado; snapshots transitórios não são arquivos públicos.
+export function migrateCareer(career: Career): DetailedCareer {
+  const players: Record<string, PlayerCareerRecord> = {};
+  for (const club of career.clubs) for (const player of club.players) players[player.id] = { energy: 100, goals: 0, assists: 0, yellowCards: 0, redCards: 0, suspendedGames: 0, yellowCycle: 0 };
+  for (const fixture of career.fixtures) for (const event of fixture.result?.events ?? []) if (event.type === 'goal') players[event.playerId].goals++;
+  return { schemaVersion: 2, engineVersion: 'detailed-1', origin: structuredClone(career), round: career.round, results: {}, players, tactics: { ...DEFAULT_TACTICS, mentality: career.mentality } };
+}
+function eligibleClub(club: Club, career: DetailedCareer): Club {
+  return { ...club, players: club.players.filter(player => career.players[player.id].suspendedGames === 0) };
+}
+export function startRound(career: DetailedCareer): DetailedRound {
+  const fixtures = career.origin.fixtures.filter(fixture => fixture.round === career.round);
+  if (!fixtures.length) throw new Error('A temporada já terminou.');
+  if (fixtures.some(fixture => fixture.result || career.results[fixture.id])) throw new Error('Rodada já processada.');
+  const energy = Object.fromEntries(Object.entries(career.players).map(([id, record]) => [id, record.energy]));
+  return { stateVersion: 2, engineVersion: 'detailed-1', round: career.round, minute: 0, status: 'playing', managedClubId: career.origin.managedClubId,
+    careerFingerprint: JSON.stringify(career), matches: fixtures.map(fixture => {
+      const home = eligibleClub(career.origin.clubs.find(club => club.id === fixture.homeId)!, career);
+      const away = eligibleClub(career.origin.clubs.find(club => club.id === fixture.awayId)!, career);
+      const ownHome = home.id === career.origin.managedClubId, ownAway = away.id === career.origin.managedClubId;
+      const originalLineup = career.origin.lineup;
+      const ownLineup = (club: Club) => originalLineup.every(id => club.players.some(player => player.id === id)) ? [...originalLineup] : autoLineup(club);
+      return { fixtureId: fixture.id, state: startDetailedMatch(home, away, {
+        seed: hash(`${career.origin.seed}:${fixture.id}`), initialEnergy: energy,
+        homeLineup: ownHome ? ownLineup(home) : autoLineup(home), awayLineup: ownAway ? ownLineup(away) : autoLineup(away),
+        homeTactics: ownHome ? career.tactics : DEFAULT_TACTICS, awayTactics: ownAway ? career.tactics : DEFAULT_TACTICS,
+        homeAI: !ownHome, awayAI: !ownAway,
+      }) };
+    }) };
+}
+export function pauseRound(round: DetailedRound): DetailedRound {
+  return round.status === 'finished' ? round : { ...round, status: 'paused', matches: round.matches.map(match => ({ ...match, state: pauseMatch(match.state) })) };
+}
+export function resumeRound(round: DetailedRound): DetailedRound {
+  return round.status === 'finished' ? round : { ...round, status: 'playing', matches: round.matches.map(match => ({ ...match, state: resumeMatch(match.state) })) };
+}
+export function decideRound(round: DetailedRound, decision: RoundDecision): DetailedRound {
+  if (round.status === 'finished') throw new Error('A rodada já terminou.');
+  const match = round.matches.find(match => match.fixtureId === decision.fixtureId);
+  if (!match) throw new Error('Partida não encontrada.');
+  const side = match.state.home.id === round.managedClubId ? 'home' : match.state.away.id === round.managedClubId ? 'away' : null;
+  if (!side) throw new Error('Só é possível controlar o próprio clube.');
+  const state = applyMatchDecision(match.state, side, decision.command);
+  return { ...round, matches: round.matches.map(item => item === match ? { ...item, state } : item) };
+}
+export function stepMinute(round: DetailedRound): DetailedRound {
+  if (round.status === 'paused') return round;
+  if (round.status === 'finished') throw new Error('A rodada já terminou.');
+  const matches = round.matches.map(match => ({ ...match, state: match.state.status === 'finished' ? match.state : stepMatchMinute(match.state) }));
+  return { ...round, minute: round.minute + 1, status: matches.every(match => match.state.status === 'finished') ? 'finished' : 'playing', matches };
+}
+export function finishRound(round: DetailedRound): DetailedRound {
+  round = resumeRound(round);
+  while (round.status !== 'finished') round = stepMinute(round);
+  return round;
+}
+export function commitRound(career: DetailedCareer, round: DetailedRound): DetailedCareer {
+  if (round.status !== 'finished' || career.round !== round.round || round.careerFingerprint !== JSON.stringify(career)) throw new Error('Rodada incompleta, carreira alterada ou fechamento repetido.');
+  const expected = career.origin.fixtures.filter(fixture => fixture.round === career.round);
+  if (expected.length !== round.matches.length || new Set(round.matches.map(match => match.fixtureId)).size !== expected.length) throw new Error('Partidas da rodada inconsistentes.');
+  const next = structuredClone(career);
+  for (const fixture of expected) {
+    const match = round.matches.find(match => match.fixtureId === fixture.id)?.state;
+    if (!match || match.status !== 'finished' || match.home.id !== fixture.homeId || match.away.id !== fixture.awayId || match.result.seed !== hash(`${career.origin.seed}:${fixture.id}`) || next.results[fixture.id]) throw new Error('Partida inconsistente ou já registrada.');
+    next.results[fixture.id] = structuredClone(match.result);
+    for (const team of [match.home, match.away]) {
+      for (const clubPlayer of career.origin.clubs.find(club => club.id === team.id)!.players) {
+        const record = next.players[clubPlayer.id];
+        // Suspensão cumprida apenas se o clube disputou esta rodada.
+        if (record.suspendedGames > 0) record.suspendedGames--;
+      }
+      for (const player of Object.values(team.players)) {
+        const record = next.players[player.player.id], actions = player.actions;
+        record.energy = player.energy; record.goals += actions.goals; record.assists += actions.assists;
+        record.yellowCards += actions.yellowCards; record.redCards += actions.redCards;
+        record.yellowCycle += actions.yellowCards;
+        record.suspendedGames += actions.redCards + Math.floor(record.yellowCycle / 3);
+        record.yellowCycle %= 3;
+      }
+      if (team.id === career.origin.managedClubId) next.tactics = structuredClone(team.tactics);
+    }
+  }
+  // Recuperação entre rodadas não acontece aqui: o fechamento preserva o cansaço real.
+  // Descanso é uma decisão explícita de calendário, para não recuperar duas vezes.
+  next.round++;
+  return next;
+}
+export function recoverPlayers(career: DetailedCareer, days: number): DetailedCareer {
+  if (!Number.isInteger(days) || days < 0 || days > 30) throw new Error('Dias de recuperação devem estar entre 0 e 30.');
+  const next = structuredClone(career);
+  for (const record of Object.values(next.players)) record.energy = Math.min(100, record.energy + days * 8);
+  return next;
+}
+export function detailedStandings(career: DetailedCareer): Standing[] {
+  const table = new Map(standings(career.origin).map(row => [row.clubId, structuredClone(row)]));
+  for (const fixture of career.origin.fixtures) {
+    const result = career.results[fixture.id]; if (!result) continue;
+    const home = table.get(fixture.homeId)!, away = table.get(fixture.awayId)!;
+    home.played++; away.played++;
+    home.goalsFor += result.homeGoals; home.goalsAgainst += result.awayGoals;
+    away.goalsFor += result.awayGoals; away.goalsAgainst += result.homeGoals;
+    if (result.homeGoals === result.awayGoals) { home.points++; away.points++; home.draws++; away.draws++; home.form.push('E'); away.form.push('E'); }
+    else { const winner = result.homeGoals > result.awayGoals ? home : away, loser = winner === home ? away : home; winner.wins++; winner.points += 3; loser.losses++; winner.form.push('V'); loser.form.push('D'); }
+  }
+  return [...table.values()].sort((a, b) => b.points - a.points || b.wins - a.wins || (b.goalsFor - b.goalsAgainst) - (a.goalsFor - a.goalsAgainst) || b.goalsFor - a.goalsFor || a.clubId.localeCompare(b.clubId));
+}
+export function topScorers(career: DetailedCareer) {
+  return career.origin.clubs.flatMap(club => club.players.map(player => ({ playerId: player.id, clubId: club.id, name: player.name, goals: career.players[player.id].goals, assists: career.players[player.id].assists })))
+    .filter(player => player.goals > 0).sort((a, b) => b.goals - a.goals || b.assists - a.assists || a.playerId.localeCompare(b.playerId));
+}
