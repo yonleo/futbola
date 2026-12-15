@@ -72,7 +72,7 @@ Branch: setup/importacao-projeto. README.md remoto preservado sem mudanças.
 - `tsconfig.json`
 - `vite.config.ts`
 
-Este relatório acrescenta mais um arquivo documental. Nenhum commit/push realizado.
+Este relatório acrescenta mais um arquivo documental, totalizando 67. Após aprovação explícita do responsável, a importação foi publicada no commit 9da377d na branch setup/importacao-projeto, com hash remoto conferido. Main e README preservados.
 
 Excluídos: referencias/ (ZIP/legado), dataset gerado com escudos, relatório de importação, dependências, dist, HTML gerado, resultados de teste, configuração pessoal, credenciais e saves. Dados necessários ao jogo são provisionados localmente conforme docs/dados-locais.md.
 

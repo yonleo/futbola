@@ -2,7 +2,7 @@
 
 ## Colaboração — 15/12/2026
 
-Destino confirmado pelo responsável: https://github.com/yonleo/futbola, público. Remoto já continha README.md na main (commit inicial 6345478). Foi clonado em pasta separada Documents/futbola, preservando a pasta Brasfoot original e o README remoto sem alterações. Branch local: setup/importacao-projeto, sem upstream próprio ainda; origin aponta para o destino confirmado. Git/GitHub CLI e autenticação funcionam, com permissão WRITE. O responsável aprovou a publicação dos 67 arquivos revisados. Commit e primeiro push da importação estão autorizados na branch setup/importacao-projeto; o resultado deve ser confirmado pelo Git antes de declarar publicação concluída. Não fazer merge automático em main.
+Destino confirmado pelo responsável: https://github.com/yonleo/futbola, público. Remoto já continha README.md na main (commit inicial 6345478). Foi clonado em pasta separada Documents/futbola, preservando a pasta Brasfoot original e o README remoto sem alterações. Branch local: setup/importacao-projeto, sem upstream próprio ainda; origin aponta para o destino confirmado. Git/GitHub CLI e autenticação funcionam, com permissão WRITE. Primeira publicação concluída: commit 9da377d dos 67 arquivos aprovado pelo responsável e enviado para origin/setup/importacao-projeto. Hash local e remoto conferidos iguais após o push, com árvore limpa. Upstream configurado como origin/setup/importacao-projeto. Main e README remoto preservados; nenhum merge realizado. Não fazer merge automático em main.
 
 Recorte aprovado: fonte própria, testes, documentação, licença/atribuição e configuração portátil. Não publicar referências/ZIP/legado, dataset gerado com escudos, relatório gerado, dependências, dist, resultados/capturas, HTML gerado, configurações pessoais ou saves. `.gitignore` reforçado nesta cópia. README remoto original preservado. Dataset copiado somente para caminho ignorado local para validar; ZIP permanece fora do clone. Busca inicial por padrões de tokens/chaves/atribuições de credenciais não encontrou ocorrências nos candidatos, sem garantir auditoria exaustiva.
 
@@ -16,6 +16,6 @@ Resultados anteriores documentados: 44 testes unitários, build, smoke HTML e se
 
 ## Próximo passo
 
-Publicação aprovada pelo responsável após revisão do recorte, destino e visibilidade. Selecionar os 67 caminhos explicitamente, revisar diff staged e publicar a branch sem força; preservar README e main. Nas próximas tarefas usar este clone como cópia principal, verificar status/upstream, sincronizar com fast-forward quando seguro e atualizar o progresso antes do commit/push. Após configurar upstream, seguir CLAUDE.md no início/fim das próximas tarefas.
+Importação publicada na branch de trabalho; revisão e incorporação à main devem ocorrer por pull request, sem merge automático. Nas próximas tarefas usar este clone como cópia principal, verificar status/upstream, sincronizar com fast-forward quando seguro e atualizar o progresso antes do commit/push. Após configurar upstream, seguir CLAUDE.md no início/fim das próximas tarefas.
 
 A integração de detailed-1 à UI continua apenas uma possibilidade futura e não está autorizada por este registro. Não trabalhar alternadamente nas duas pastas: a intenção é adotar este clone após a configuração e aprovação da publicação.
