@@ -1,0 +1,931 @@
+# GAME_ARCHITECTURE — referência técnica do jogo atual
+
+> **Revisão:** 16/12/2026. **Base de código analisada:** `b680ed0f8475691fcf208ace89263e764560fc81`, branch `feat/atributos-energia-evolucao`. Esta revisão acrescenta documentação, não altera regras do jogo. O hash identifica a base antes desta documentação, não necessariamente o HEAD futuro.
+>
+> **Público:** pessoas e IAs que precisam compreender o jogo para analisar, discutir e propor mudanças. Este arquivo descreve o código existente; não autoriza implementar propostas. As regras de trabalho e publicação estão em [CLAUDE.md](CLAUDE.md).
+>
+> **Como manter:** conferir as seções afetadas contra o código em cada incremento, atualizar data/base, contratos, relações, estado de implementação, limites e verificações. Não apresentar um plano como sistema pronto. A manutenção é parte do trabalho, não uma automação instalada.
+
+## Sumário
+
+1. [Visão e leitura correta](#1-visão-e-leitura-correta)
+2. [Stack, execução e distribuição](#2-stack-execução-e-distribuição)
+3. [Mapa do repositório e camadas](#3-mapa-do-repositório-e-camadas)
+4. [Contratos, identidades e modelos versionados](#4-contratos-identidades-e-modelos-versionados)
+5. [Dados de origem e importação](#5-dados-de-origem-e-importação)
+6. [Jogadores e atributos](#6-jogadores-e-atributos)
+7. [Motores e lógica de futebol](#7-motores-e-lógica-de-futebol)
+8. [Energia e desenvolvimento](#8-energia-e-desenvolvimento)
+9. [Carreira, calendário e fechamento de rodada](#9-carreira-calendário-e-fechamento-de-rodada)
+10. [Gestão, mercado e finanças](#10-gestão-mercado-e-finanças)
+11. [Persistência e validação](#11-persistência-e-validação)
+12. [Interface e controlador](#12-interface-e-controlador)
+13. [Fluxos integrados](#13-fluxos-integrados)
+14. [Testes e evidências](#14-testes-e-evidências)
+15. [Estado atual, limites e planejamento](#15-estado-atual-limites-e-planejamento)
+16. [Extensão segura e manutenção](#16-extensão-segura-e-manutenção)
+17. [Índice de referências](#17-índice-de-referências)
+
+## 1. Visão e leitura correta
+
+O projeto é um jogo local de gerenciamento de futebol: escolher clube, escalar jogadores, definir tática, disputar uma liga, acompanhar resultados e classificação, exportar/importar a carreira e, mediante ativações explícitas, usar simulação detalhada, atributos individuais e um incremento de gestão econômica. É um jogo próprio com dados adaptados, não uma implementação de código do Brasfoot nem uma execução do backup FootBras.
+
+O ciclo jogável atual cobre **uma temporada da Liga de teste**, com 20 clubes, 38 rodadas e 380 partidas. O banco local inspecionado tem 648 jogadores e metadados Brasfoot Next 2027, versão 2027.15. Os clubes foram escolhidos por nível da fonte: não representam necessariamente a composição oficial da Série A. A data/versão do banco não prova atualização dos elencos no mundo real.
+
+### 1.1 Convenções deste documento
+
+- **Implementado:** existe caminho concreto de execução no código. Não significa fórmula definitiva ou cobertura universal de testes.
+- **Parcial/provisório:** há código utilizável, mas com escopo limitado, hipótese de calibração ou integração incompleta.
+- **Planejado:** consta dos requisitos/escopo, mas não existe como sistema jogável nesta base.
+- **Histórico:** resultado ou decisão de um marco anterior; não deve substituir a leitura do código atual.
+
+Os documentos em `docs/` acumulam marcos. Algumas frases antigas ainda dizem que importador, motor detalhado ou mercado não existem; isso descreve a etapa original. Para estado atual, cruzar código, este documento e as entradas mais recentes de [PROGRESSO.md](PROGRESSO.md). Não assumir que os modelos sugeridos em [docs/escopo.md](docs/escopo.md) são os contratos TypeScript implementados.
+
+### 1.2 O que não é este produto hoje
+
+Não há servidor de carreira, conta de usuário, multiplayer, banco de dados, salvamento automático, temporadas sucessivas jogáveis, acesso/rebaixamento efetivo, contratos completos de atletas, vendas/empréstimos ou módulos comerciais de patrocínio e mídia. Não há motor físico de movimentação da bola: o campo 2D é uma representação da escalação e do estado, não uma simulação espacial contínua.
+
+## 2. Stack, execução e distribuição
+
+Fontes: [package.json](package.json), [tsconfig.json](tsconfig.json), [vite.config.ts](vite.config.ts), [playwright.config.ts](playwright.config.ts), [index.html](index.html).
+
+| Área | Tecnologia e papel real |
+|---|---|
+| Regras e estado | TypeScript estrito, alvo ES2022; módulos locais em `src/domain/` |
+| Interface principal | React/React DOM, TSX, CSS próprio; `src/main.tsx` monta `App` em `StrictMode` |
+| Desenvolvimento/build | Vite; TypeScript faz verificação sem emitir antes do build |
+| Validação de entrada | Zod nos codecs de save |
+| Testes de domínio | `tsx --test tests/*.test.ts`, executor nativo do Node |
+| Navegador | Playwright, Edge instalado (`channel: 'msedge'`), uma worker |
+| Importação offline | Node/CommonJS, JSZip, TOML e parser CSV próprio |
+| Alternativa autossuficiente | esbuild gera IIFE de `src/standalone.ts` dentro de HTML com CSS/licença |
+
+As versões declaradas incluem React `^19.2.0`, Zod `^4.6.7`, TypeScript `~5.9.3` e Vite `^6.4.0`. São **faixas do manifest**; as versões resolvidas reproduzíveis estão em [package-lock.json](package-lock.json). O número `0.1.0` do pacote não identifica sozinho as versões do motor ou dos saves.
+
+### 2.1 Entradas de execução
+
+- `index.html` → [src/main.tsx](src/main.tsx) → [src/App.tsx](src/App.tsx): aplicação React principal.
+- [src/standalone.ts](src/standalone.ts) → [scripts/build-standalone.cjs](scripts/build-standalone.cjs) → `Jogar-Brasfoot.html`: alternativa mínima, **somente carreira clássica/save v1**. Não é o build React e não inclui central detalhada/mercado/atributos.
+- [scripts/demo-detailed.ts](scripts/demo-detailed.ts): demonstra a API de domínio detalhada sem React.
+- [scripts/experiment-attributes.ts](scripts/experiment-attributes.ts): experimento sintético determinístico, não um modo do jogo.
+
+### 2.2 Pré-requisito que um clone não fornece
+
+`src/data/brazil-mvp.json` é importado localmente e necessário para build e vários testes, mas fica ignorado no Git. Não existe download automático da base. Seguir [docs/dados-locais.md](docs/dados-locais.md), obter fonte autorizada por canal separado e gerar com o importador próprio. Um clone limpo sem esses dados **não está pronto para compilar ou jogar**.
+
+O dev server e o preview usam loopback `127.0.0.1`. Vite configura `base: './'`. A aplicação não depende de API remota para processar partidas/carreira; dependências precisam ser instaladas antes. Não há infraestrutura de implantação/backend nesta árvore versionada nem pipeline `.github/` nesta base.
+
+### 2.3 Comandos existentes
+
+| Script | O que executa |
+|---|---|
+| `npm run dev` | Vite em loopback |
+| `npm run build` | `tsc --noEmit` e build Vite |
+| `npm run preview` | Servidor local para `dist/` existente |
+| `npm test` | Testes `tests/*.test.ts`; não inclui por si só browser/standalone |
+| `npm run check` | Testes de domínio/importação e build |
+| `npm run test:browser` | Playwright; servidor precisa ser iniciado separadamente |
+| `npm run import:data` | Importador offline do ZIP; aceita caminho como argumento |
+| `npm run build:standalone` | Regenera HTML mínimo |
+| `npm run test:standalone` | Regenera HTML e roda smoke em DOM simulado |
+
+Playwright usa `BRASFOOT_TEST_URL` ou `http://127.0.0.1:5173`, não possui `webServer` de inicialização automática. O teste específico da fonte externa aceita `BRASFOOT_SOURCE_ZIP`; sem ZIP, só esse teste é explicitamente ignorado, não todos os testes dependentes de dataset.
+
+## 3. Mapa do repositório e camadas
+
+```text
+raiz
+├─ src/
+│  ├─ main.tsx / App.tsx             entrada e composição React
+│  ├─ hooks/useCareerController.ts   coordenação de carreira e sessões em memória
+│  ├─ domain/                       regras, motores, contratos, projeções, codecs
+│  ├─ screens/                      telas navegáveis
+│  ├─ components/                   componentes compartilhados
+│  │  ├─ layout/                    moldura, navegação, tabelas e painéis
+│  │  └─ detailed/                  central detalhada e ficha de atributos
+│  ├─ styles/                       retro90s.css e market.css
+│  ├─ style.css                     entrada CSS React
+│  ├─ standalone.ts / standalone.css alternativa mínima
+│  └─ data/brazil-mvp.json           gerado local, não versionado
+├─ scripts/                         importação, HTML, demo e experimento
+├─ tests/                           testes de domínio/importação/integração
+│  ├─ browser/                      cenários reais Playwright
+│  └─ helpers/engine-baseline.ts     hashes de compatibilidade clássica
+├─ docs/                            contratos, marcos, requisitos e relatórios
+├─ public/dados/LICENSE.txt         licença da fonte de dados
+├─ CLAUDE.md / PROGRESSO.md          instruções e histórico de trabalho
+└─ GAME_ARCHITECTURE.md             mapa técnico transversal atual
+```
+
+`referencias/`, quando presente localmente, é material externo ignorado e **não** dependência de runtime. Não executar código legado ou incorporar CSS/regras só por estarem disponíveis. `node_modules/`, `dist/`, HTML gerado, relatórios/capturas de teste, dataset/relatório importados e saves não são fontes versionadas.
+
+### 3.1 Responsabilidades do domínio
+
+| Módulo em `src/domain/` | Responsabilidade |
+|---|---|
+| [types.ts](src/domain/types.ts) | Dataset, jogador/clube, carreira/partida clássicas, calendário, classificação |
+| [game.ts](src/domain/game.ts) | Motor clássico, seleção/força setorial, carreira clássica, calendário e tabela |
+| [random.ts](src/domain/random.ts) | Hash e passo explícito do gerador pseudoaleatório |
+| [round.ts](src/domain/round.ts) | Sessão de rodada clássica, avanço e commit atômico |
+| [detailedTypes.ts](src/domain/detailedTypes.ts) | Estado detalhado, eventos, ações, decisões, resultados e carreira |
+| [tactics.ts](src/domain/tactics.ts) | Formações, mentalidades, estilos, escalação/adequação e forças do modelo anterior |
+| [legacyMatchEngine.ts](src/domain/legacyMatchEngine.ts) | Algoritmo detalhado anterior preservado por compatibilidade |
+| [matchEngine.ts](src/domain/matchEngine.ts) | API pública detalhada, despacho por modelo e algoritmo causal `events-1` |
+| [attributeMatchEngine.ts](src/domain/attributeMatchEngine.ts) | Algoritmo opt-in `attributes-1` por atributos individuais |
+| [matchBalance.ts](src/domain/matchBalance.ts) | Parâmetros/modificadores provisórios dos motores causais |
+| [ratings.ts](src/domain/ratings.ts) | Notas por ações e seleção do MVP |
+| [attributes.ts](src/domain/attributes.ts) | 18 atributos, geração, pesos posicionais e overall derivado |
+| [energy.ts](src/domain/energy.ts) | Atributos efetivos, consumo por tempo/ação e recuperação do modelo novo |
+| [development.ts](src/domain/development.ts) | Evolução/declínio e focos de treino |
+| [roundSimulator.ts](src/domain/roundSimulator.ts) | Migração, ativação, rodada detalhada, disciplina, recuperação e desenvolvimento |
+| [management.ts](src/domain/management.ts) | Gestão v3, compras, observação, economia e projeção de elencos |
+| [careerView.ts](src/domain/careerView.ts) | Visões derivadas de competição, clube, forma e líderes |
+| [liveStandings.ts](src/domain/liveStandings.ts) | Tabela projetada durante rodada, sem gravar resultados parciais |
+| [save.ts](src/domain/save.ts) | Fachada de save da aplicação e despacho de versão |
+| [classicSave.ts](src/domain/classicSave.ts) | Codec e validação v1 clássicos |
+| [detailedSave.ts](src/domain/detailedSave.ts) | Codec v2/v3, validação relacional e transporte compacto de eventos |
+
+### 3.2 Direção de dependências
+
+A interface envia comandos ao controlador; este chama o domínio e publica novos estados. Motores não importam React/DOM. O navegador/Node fornece a execução, não a regra de futebol. Persistência usa os contratos do domínio e valida coerência antes de substituir a carreira.
+
+Separação é conceitual e por módulos, não um sistema de plugins ou microserviços. Há dependências deliberadas entre `roundSimulator`, gestão, projeção de jogadores e codecs; uma alteração de contrato raramente termina em apenas um arquivo. As seções de fluxos e extensão explicitam esses acoplamentos.
+
+## 4. Contratos, identidades e modelos versionados
+
+### 4.1 Entidades fundamentais
+
+Em [types.ts](src/domain/types.ts):
+
+- `Player`: `id`, `clubId`, nome, posição, lado (`L|R|B`), idade, país, potencial, indicação de titular da fonte, `traits`, `overall`, cinco `attributes` históricos e `individualAttributes?`.
+- `Club`: identidade/nome/país/estado, `sourceLevel`, reputação, estádio/capacidade, escudo opcional e jogadores.
+- `Dataset`: `schemaVersion: 1`, metadados da fonte (nome, versão, SHA-256, licença), uma competição e clubes.
+- `Fixture`: ID, rodada, mandante, visitante e resultado ou `null`.
+- `Career`: `schemaVersion: 1`, `engineVersion: 'mvp-1'`, seed, fonte/competição, clube controlado, clubes, escalação, postura, rodada e fixtures.
+
+IDs são chaves relacionais, nomes são apresentação. A mudança de dono de um atleta não deve mudar o ID do jogador; histórico de transferências precisa continuar resolvendo eventos antigos pelo mesmo ID.
+
+### 4.2 Estado detalhado não substitui o clássico
+
+Em [detailedTypes.ts](src/domain/detailedTypes.ts):
+
+- `DetailedCareer`: `engineVersion: 'detailed-1'`, schema 2 ou 3, `origin: Career`, rodada corrente, resultados por fixture, registros persistentes por jogador, tática/escalação atuais e marcas opcionais de descanso/gestão/evolução.
+- `simulationModel?: 'legacy' | 'events-1' | 'attributes-1'` identifica **matemática da simulação**, não formato do arquivo.
+- `DetailedMatch`: snapshot interno com `stateVersion: 2`, RNG, minuto/fim previsto, status, equipes, resultado, decisões e posse/setor/reinício nos modelos causais.
+- `LiveTeam`: tática, onze slots (podem ter `null` após expulsão), mapa de jogadores, trocas e controle de IA.
+- `LivePlayer`: jogador, energia, status (`bench|playing|substituted|sentOff`), slot/entrada/saída, acumuladores de ações e nota.
+- `DetailedResult`: gols, estatísticas, eventos, seed, momentum, notas, MVP, contexto/modelo quando aplicável.
+- `MatchCommand`: mudança de tática ou substituição com IDs de saída/entrada.
+- `PlayerCareerRecord`: energia, gols, assistências, cartões, suspensões e ciclo de amarelos.
+
+Há dois eixos independentes: **schema/envelope** (v1/v2/v3) e **modelo esportivo** (mvp/legacy/events/attributes). Não usar `schemaVersion === 3` como sinônimo de atributos individuais, nem `detailed-1` como sinônimo exclusivo de `events-1`.
+
+### 4.3 Matriz de compatibilidade
+
+| Caminho | Modelo de campo | Persistência | Ativação |
+|---|---|---|---|
+| Nova carreira básica | `mvp-1` | v1 | Criação normal |
+| Detalhado anterior | `legacy`/marca ausente | v2 ou v3 | Saves detalhados antigos preservados |
+| Nova ativação detalhada | `events-1` | v2; v3 se gestão ativa | Confirmação explícita/migração |
+| Atributos individuais | `attributes-1` | v2 ou v3 com mapa de evolução | Segunda ativação explícita |
+| Gestão econômica | Modelo detalhado já escolhido | v3 | Ativação explícita separada |
+
+`startDetailedMatch` tem `events-1` como padrão para uma partida nova; ausência da marca num **snapshot/save detalhado antigo** continua no motor anterior. São situações diferentes. Resultados concluídos conservam suas próprias marcas/contextos; uma temporada pode ter histórico clássico, detalhado anterior e modelos novos sem recalcular o passado.
+
+`origin` é a carreira histórica de referência, preservada em vez de reescrita. Clube atual e atributos atuais são projeções sobre essa origem, transferências e mapa de evolução. Essa propriedade é central para validar participantes de partidas antigas e não invalidar preços/contabilidade históricos.
+
+## 5. Dados de origem e importação
+
+Fonte executável: [scripts/import-data.cjs](scripts/import-data.cjs). Contexto/licenças: [docs/fonte-de-dados.md](docs/fonte-de-dados.md), [docs/dados-locais.md](docs/dados-locais.md), [public/dados/LICENSE.txt](public/dados/LICENSE.txt).
+
+### 5.1 Pipeline real
+
+```text
+ZIP autorizado (somente leitura)
+ → JSZip: entradas database-main/...
+ → manifest.toml + leagues/bra.toml + clubes brasileiros
+ → TOML de clubes + squad.csv + crest.png opcional
+ → validação/normalização e atributos históricos sintéticos
+ → seleção dos 20 maiores níveis
+ → createCareer + encodeSave para validar persistibilidade
+ → dataset local + relatório local + licença
+ → import estático no build/aplicação
+```
+
+O importador lê os arquivos do ZIP, não executa scripts nele. Exige manifesto formato 1 e recorte de liga suportado (20 equipes, turno/returno, sem grupos/mata-mata). Não importa automaticamente todas as ligas, seleções, estaduais, categorias de base ou imagens de uniformes existentes no pacote.
+
+O CSV exige o cabeçalho real `name,position,side,age,country,potential,starter,star,world_class,trait1,trait2`. O parser trata aspas, escapes e CRLF; campos e relações são verificados. Idade é normalizada para 16–45 com avisos, potencial é 1–10, posição/lado/país têm domínios explícitos. Clube precisa ter ao menos onze atletas, um goleiro e dez jogadores de linha.
+
+IDs de jogadores combinam identidade do clube, nome normalizado NFC, posição, país e ocorrência para homônimos/duplicatas. O resultado guarda SHA-256 do ZIP e metadados da fonte. Escudo PNG opcional vira data URI; por isso o dataset pode aumentar bastante o bundle.
+
+### 5.2 O que é gerado, não medido
+
+A fonte fornece potencial/traits/metadados, não as 18 avaliações novas ou a força atual do jogo. O overall histórico é sintetizado aproximadamente por:
+
+```text
+overall = clamp(round(42 + level × 1,65 + variaçãoHash[-4..4]
+                      + (titular ? 2 : -1)
+                      + (star ? 4 : 0) + (world_class ? 4 : 0)), 35, 92)
+```
+
+Os cinco atributos históricos também são construídos por posição/traits/hash. Potencial não é usado como força inicial escondida. A camada posterior de 18 atributos é gerada pelo domínio a partir desse estado; não são estatísticas reais nem avaliações oficiais.
+
+### 5.3 Artefatos e direitos
+
+- `src/data/brazil-mvp.json`: entrada gerada para jogo/build, ignorada no Git.
+- `docs/importacao-mvp.json`: relatório gerado local, ignorado.
+- `public/dados/LICENSE.txt`: licença versionada; alterações exigem revisão.
+- O recorte atual é Liga de teste, temporada 2027, turno/returno, seleção por nível; não uma importação da lista oficial de participantes da Série A.
+
+Dados são declarados CC BY-SA 4.0; marcas/escudos/names pertencem aos respectivos titulares. Licença de dados não elimina revisão de direitos antes de distribuição. Nenhuma credencial ou save pessoal faz parte da base técnica deste documento.
+
+## 6. Jogadores e atributos
+
+### 6.1 Posição, lado e características
+
+As únicas posições da fonte/`Position` são `GK`, `CB`, `FB`, `MF`, `FW`. A camada nova aceita aliases de avaliação como VOL/DM e PON/WG/EXT; isso não cria posição de origem, função treinada ou habilidade adquirida por improvisação.
+
+`side`, país e nome são metadados; não presumir bônus esportivo por nacionalidade/nome. Traits reconhecidos no banco local: `crossing`, `dribbling`, `finishing`, `heading`, `marking`, `pace`, `passing`, `penalty-saving`, `playmaking`, `positioning`, `reflexes`, `rushing-out`, `stamina`, `tackling`. Os usos concretos dependem do modelo: geração da ficha nova usa traits, mas não significa aplicar um segundo bônus universal em cada lance.
+
+### 6.2 Duas representações preservadas
+
+`Player.attributes` mantém cinco valores históricos: `passing`, `finishing`, `defending`, `goalkeeping`, `stamina`. Os motores antigos dependem deles e do overall histórico. `Player.individualAttributes?` acrescenta 18 valores sem remover os anteriores:
+
+| Técnicos/criativos | Defensivos/físicos | Goleiro/bolas paradas |
+|---|---|---|
+| `finalizacao` | `desarme` | `reflexo` |
+| `passe` | `marcacao` | `defesaDePenalti` |
+| `armacao` | `forca` | `saidaDeBola` |
+| `visaoDeJogo` | `folego` | `cobrancaDePenalti` |
+| `drible` | `explosao` | `cobrancaDeFalta` |
+| `cruzamento` | `velocidade` | `cabeceio` |
+
+Todos os jogadores têm todas as chaves no modelo novo, inclusive goleiros e atacantes; especialização emerge dos valores/pesos, não da ausência de campos.
+
+### 6.3 Geração e overall
+
+Fonte: [attributes.ts](src/domain/attributes.ts), especialmente `ATTRIBUTE_NAMES`, `ATTRIBUTE_LABELS`, `POSITION_WEIGHTS`, `POSITION_ALIASES`, `generatePlayerAttributes`, `getPlayerAttributes`, `calculateOverall`, `calculatePositionalOverall`, `playerOverall`.
+
+- Geração determinística por versão do modelo, ID e seed, considerando posição, força-base, idade e traits reconhecidos.
+- Valores iniciais inteiros de 1 a 99; recenter/calibração mantém overall da posição de origem dentro de ±1 da força-base na geração.
+- Há sete linhas de pesos posicionais, cada uma somando 1. Overall novo é a soma ponderada arredondada, não o atributo do melhor setor.
+- Atacante tem peso zero para reflexo/defesa de pênalti; todos os atributos continuam existentes na ficha.
+- Traits desconhecidos são neutros e duplicatas não acumulam bônus. Potencial, nome e clube não são força inicial oculta.
+- Arquétipos de FW diferenciam referência de área, móvel/pressionador e técnico/mais lento; overall semelhante não implica mesmo comportamento.
+- O overall alternativo por posição é diagnóstico/avaliação. Não altera `Player.position` nem garante boa escalação em qualquer slot.
+- Evolução posterior conserva frações de seis casas e recalcula overall derivado; ficha não deve converter os atributos de volta para inteiros ao salvar.
+
+A força que entra numa ação depende dos atributos efetivos e do papel do executor, não apenas do overall mostrado. Portanto comparar dois overall iguais não controla velocidade, pressão, qualidade criativa e especialidade de cobrança ao mesmo tempo.
+
+## 7. Motores e lógica de futebol
+
+### 7.1 Determinismo e tempo
+
+[random.ts](src/domain/random.ts) fornece hash uint32 estilo FNV e `randomStep` Mulberry32, retornando valor e próximo estado explicitamente. Não são primitivas criptográficas. A seed de cada fixture deriva da seed da carreira e do ID da partida, independente da ordem de simulação dos outros jogos. A UI usa `crypto.getRandomValues` para criar a seed inicial da carreira, não para sortear cada lance.
+
+O clássico tem 90 passos. Os detalhados fixam no início `endMinute = 93 + floor(U × 5)` (93–97), consumindo o passo inicial do RNG. Não há intervalo com recuperação especial, acréscimos recalculados por interrupção, prorrogação ou disputa de pênaltis. Pênalti do modelo individual é uma cobrança durante a partida.
+
+Pausa não avança minuto/RNG; decisão tática/troca não sorteia novo lance. Finalizar rápido repete o mesmo `stepMinute` do ao vivo. Igualdade pressupõe mesmos dados iniciais e mesma sequência de decisões, não apenas mesma seed. Renderização, gráficos e velocidade de apresentação não consomem RNG do jogo.
+
+### 7.2 Clássico `mvp-1`
+
+Fonte: [game.ts:53](src/domain/game.ts:53), `startMatch`, `advanceMatchMinute`, `simulateMatch`.
+
+O perfil inicial fica congelado: defesa usa média de `defending` dos quatro defensores; meio, `passing` dos três meias; ataque, `finishing` dos três atacantes; goleiro usa `goalkeeping`. Jogador de linha improvisado recebe fator 0,78 no cálculo setorial. Finalizador é sorteado uniformemente entre slots 5–10 usando finalização histórica bruta.
+
+Para cada minuto, mandante primeiro e visitante depois, cada lado pode chutar uma vez. Com `M/A/D/K` representando meio/ataque/defesa/goleiro, `r` ofensivo 0,16, defensivo −0,13 ou equilibrado 0:
+
+```text
+criação = clamp(0,13 × exp((M - M_rival)/90)
+                 × (1 + r_próprio + 0,35 × r_rival) × mando, 0,035, 0,28)
+mando = 1,12 apenas para mandante não neutro; senão 1
+qualidade = clamp(0,04 + U × 0,14 + (A - D_rival)/900
+                    + 0,07 × r_rival, 0,015, 0,35)
+pGol = clamp(qualidade × exp((finalizaçãoExecutor - K_rival)/160), 0,01, 0,5)
+```
+
+Um roll define gol e alvo; alvo se menor que `max(0,32, pGol)`. Só há eventos `shot`/`goal`. xG/event.quality recebem **pGol já ajustado por finalizador/goleiro**, arredondado no total a duas casas somente no final. Não comparar diretamente esse significado com a qualidade pré-conversão dos motores causais.
+
+Não há posse contínua, passes individualizados, energia variável, disciplina, trocas, notas, momentum ou IA de decisões no clássico. `clubStrength` é resumo de overall da autoescalação para exibição, não a fórmula de chance de gol.
+
+### 7.3 Detalhado anterior `legacy`
+
+Fonte: [legacyMatchEngine.ts](src/domain/legacyMatchEngine.ts), preservado para continuar estados antigos.
+
+Recalcula força por setores da formação, energia, táticas, posse e contagem de atletas, mas processa ataques dos lados de forma independente: quantidade de passes, recuperação, erro e chance de chute não formam a cadeia causal atual. Criador/assistência podem ser escolhidos no chute sem passe criador precedente. Energia/estatísticas/notas/cartões/IA existem; não atribuir ao legacy a semântica de sequência dos modelos novos.
+
+Efetividade histórica em [tactics.ts](src/domain/tactics.ts), `effectiveAttribute`:
+
+```text
+efetivo = base × (0,65 + 0,35 × energia/100) × (posiçãoNatural ? 1 : 0,8)
+```
+
+Setores usam `y` dos slots (defesa <50, meio 35.. <78, ataque ≥65), mantendo denominador das vagas mesmo após expulsão. Chance por minuto depende de ataque versus defesa, volume/exposição táticos, parcela de posse, número de jogadores e mando 1,08 não neutro. Qualidade e conversão usam escala própria (conversão exponencial /180); xG soma probabilidade já ajustada. Faltas/cartões são sorteios no processamento de cada lado; não há pancadas nesse loop.
+
+Consumo/minuto é `(0,25 + (100 - staminaBase) × 0,003) × modificadorConsumo × (GK ? 0,4 : 1)`. Reserva entra com energia 100 nesse modelo histórico. IA decide mentalidade a partir de 75 e troca uma por execução em intervalos de cinco minutos entre 55 e 85, priorizando cansado, posição natural e overall. Não corrigir retrospectivamente esse comportamento só para uniformizar motores.
+
+### 7.4 `events-1`: cadeia causal com cinco atributos
+
+Fonte: [matchEngine.ts](src/domain/matchEngine.ts); constantes em [matchBalance.ts](src/domain/matchBalance.ts).
+
+A fachada pública despacha por modelo, mas `teamStrength` desse arquivo é específico do algoritmo `events-1`, não um dispatcher universal de força. O motor reaproveita construção/validação de elenco do módulo anterior, não seu loop. O helper `getEffectivePlayerAttributes` aqui vem de **tactics.ts**: aplica fator `(0,50 + 0,50 × E/100) × adequação(1 ou 0,8)` uma vez aos cinco atributos. Não confundir com o homônimo de `energy.ts`.
+
+Cada minuto executa dois episódios. Cada episódio tem sequência `sN`; eventos têm IDs `eN`, setor (`defensive|midfield|attacking`) e fase (`recovery|progression|creation|finish|restart`). Fluxo:
+
+```text
+posse retida ou sorteio inicial
+ → recuperação em setor (alta pode gerar interceptação)
+ → passes e superação de setor, ou perda/desarme
+ → criação por passe real
+ → finalização/qualidade
+ → conversão e desfecho
+ → reinício explícito da posse
+```
+
+- Sorteio inicial inclui meio relativo, vantagem numérica, modificador de posse e mando. Posse retida/reinício não é sorteada de novo arbitrariamente.
+- Saída/progressão: bola longa usa um passe por estágio, posse/tiki-taka quatro, outros dois; passe errado gera interceptação/turnover, disputa perdida gera desarme.
+- Volume base 0,20, ajustado por meio/construção versus defesa/meio rivais, táticas e `(n/11)²`; contra e ultradefensiva têm reduções explícitas. Reinícios perigosos têm taxa própria.
+- Qualidade considera movimento criativo, defesa, exposição, contra e bola parada. Finalização/goleiro entram na conversão, não são um bônus global no número de ataques.
+- `pGol = clamp(q × exp((finishingEfetivo - keeperEfetivo)/170), 0,005, 0,80)`. xG/event.quality somam **q**, antes dessa conversão; total arredondado a três casas no fim.
+- Gol, bloqueio, defesa e fora usam partição histórica desse modelo: limites `p`, `p+b`, `p+b+0,40×(1-p-b)`. Não descrever como a normalização condicional corrigida do modelo individual.
+- Passe completo de criação atribui chave/xG criado; assistência do gol pertence ao criador distinto, não a uma seleção desvinculada do passe.
+- Gol → saída do rival; fora → tiro de meta rival; defesa → bola com goleiro rival; bloqueio → posse defensiva/transição rival. Há escanteio/rebote reais quando sorteados, preservando posse ofensiva apropriada.
+
+Falta é parte do episódio, com probabilidade 0,045 vezes fatores de faltas/pressão do rival. Cartão usa a falta real; segundo amarelo expulsa. Há pancada rara (0,002 condicional à falta), reduzindo oito de energia, sem tirar disponibilidade/persistir diagnóstico. O reinício de falta nesse modelo pode avançar setor; a preservação territorial mais estrita é melhoria do `attributes-1`.
+
+IA roda a cada cinco minutos e reativamente após gol/vermelho/pancada; ajusta mentalidade a partir de 70 e pode mudar estilo ao vencer. Critérios de troca incluem energia muito baixa, cansaço depois de 55 e amarelo depois de 65. Reserva entra energia 100 por compatibilidade deste algoritmo. Consumo/minuto usa `(0,29 + (100 - staminaBase) × 0,003) × modificadorConsumo × fatorGK`, sem extras por ação.
+
+### 7.5 `attributes-1`: atores e duelos individuais
+
+Fonte: [attributeMatchEngine.ts](src/domain/attributeMatchEngine.ts). Não existe `eventsMatchEngine.ts` nesta base. API: `startAttributeMatch`, `stepAttributeMinute`, `attributeDecision`, `attributeTeamStrength`, `shotConversionProbability`, `resolveShotOutcome`.
+
+Materializa os 18 atributos no início da partida e usa `energy.getEffectivePlayerAttributes` para perdas seletivas. Não aplica mais um fator categórico de improvisação 0,8 a todos os atributos. O papel do slot muda quem constrói/cria/finaliza e a capacidade apropriada; avaliação posicional é usada na IA, não multiplicada globalmente em todos os duelos.
+
+Misturas efetivamente utilizadas:
+
+| Capacidade | Pesos dos atributos efetivos |
+|---|---|
+| Pressão | marcação 25%, desarme 25%, velocidade 15%, explosão 15%, fôlego 20% |
+| Defesa | marcação 40%, desarme 40%, força 20% |
+| Criação central | armação 30%, visão 30%, passe 25%, drible 15% |
+| Saída | saída de bola 40%, passe 35%, visão 25% |
+| Construção lateral | velocidade 20%, explosão 15%, drible 25%, cruzamento 40% |
+| Finalização aberta | finalização 70%, explosão 30% |
+| Aéreo | cabeceio 65%, força 35% |
+
+Esses percentuais são os **coeficientes atualmente implementados**, provisórios, não pesos de produto aprovados como definitivos. Atores de muitos lances são escolhidos com peso `max(1, capacidade)²`; especialistas de cobrança são os melhores por atributo, desempate por ID.
+
+#### Episódio e criação
+
+1. Retém posse/reinício; sorteio sem posse usa meio relativo e mando. Não lê diretamente os modificadores globais `possession`/`passes` da tabela tática como o legacy.
+2. Na saída defensiva, primeira linha rival (slots de linha `y ≥ 50`) pode pressionar construtor defensivo, inclusive GK. Chance de ganhar: `clamp(0,16 + (pressão - saída)/180 + 0,6×(modPressão-1), 0,015, 0,70)`. Cobra custo de pressão; vitória registra recuperação alta/interceptação e transição real.
+3. Falta preserva o setor em que ocorreu. Saída/tiro de meta/bola com goleiro/falta distante são consumidos antes da construção; não dão imunidade à falta ao chegar ao ataque. Falta ofensiva pode originar pênalti (sorteio 0,055) ou falta direta/cruzada. Infrator real paga custo de desarme; pancada causal rara conserva a disponibilidade.
+4. Passe compara saída/criação do passador com pressão/defesa do oponente. No meio usa 50% passe, 20% armação e 30% visão. Falha atribui interceptação ao defensor real.
+5. Condução usa 40% drible e 20% de velocidade/explosão/passe. Progressão compara condução e defesa, pressão rival e vantagem numérica; tentativa custa sprint/desarme mesmo sem êxito.
+6. Primeiro escolhe finalizador e depois criador distinto. Criação central/lateral e cruzamento usam quem efetivamente cria a chance, não um candidato anterior descartado. Escanteio permite cabeceador de toda a linha, inclusive CB; cobranças diretas permitem qualquer ativo, inclusive GK especialista.
+7. Volume aberto base 0,21, capacidade criadora versus defesa, fatores táticos e `(n/11)²`; recuperação alta aumenta volume com teto, contra/ultradefensiva reduzem. Bola parada tem tratamento próprio, não repetição de todos os fatores abertos.
+8. Qualidade aberta base `0,055 + U×0,13 + (capacidadeCriadora - defesa)/1500`, com ajuste aéreo quando lateral, qualidade/exposição táticas e contra. Cabeceio também entra na qualidade aérea, não só na conversão. Limite aberto/aéreo 0,04–0,65; pênalti q=0,76, falta direta q=0,07+U×0,04.
+
+#### Conversão e desfechos
+
+`delivery` distingue `openPlay`, `header`, `penalty`, `directFreeKick`, `crossFreeKick`. Atacante usa capacidade aberta/aérea ou atributo de cobrança. Goleiro usa reflexo, ou 70% defesa de pênalti + 30% reflexo em pênalti; sem GK usa fallback 10.
+
+```text
+pGol = clamp(q × exp((capacidadeFinalizador - capacidadeGK)/170), 0,005, 0,96)
+se roll < pGol: gol
+senão: missRoll = (roll - pGol)/(1 - pGol)
+       bloqueio se missRoll < b
+       defesa se missRoll < b + 0,40 × (1 - b)
+       fora no restante
+```
+
+Assim as massas de não gol são condicionais ao fracasso: bloqueio `(1-p)×b`, defesa `(1-p)×(1-b)×0,4`, fora `(1-p)×(1-b)×0,6`. Cobranças diretas têm bloqueio zero e não inventam criador/assistência. xG é q, não pGol. Passe/cruzamento criador conta chave/xG criado e assistência apenas quando de fato há gol com esse criador.
+
+Reinícios após gol/fora/defesa/bloqueio preservam a lógica causal; escanteios/rebotes têm condições próprias e não são aplicados como sequência de rebote de um pênalti. Energia efetiva considera custos já ocorridos no episódio. Energia zero não remove automaticamente o jogador nem termina o jogo.
+
+#### IA individual e trocas
+
+IA deste modelo é periódica a cada cinco minutos, **não** reativa como `events-1`. Mentalidade muda pelo placar a partir de 70, ultraofensiva se perdendo depois de 85; não troca estilo. Depois de 55, considera linha com energia <65 e reserva cuja avaliação posicional **efetiva** supere a do cansado por mais de um ponto. Mantém energia real do banco. Troca humana reaproveita validação de status/slots/cinco trocas, mas restaura a energia real do atleta entrante.
+
+### 7.6 Tática e adequação
+
+[tactics.ts](src/domain/tactics.ts), `FORMATIONS`, `validateTactics`, `tacticalModifiers`:
+
+- cinco mentalidades: ultraDefensive, defensive, balanced, attacking, ultraAttacking;
+- sete estilos: possession, tikiTaka, counter, buildUp, longBall, highPress, lowBlock;
+- cinco formações: 4-4-2, 4-3-3, 4-2-3-1, 3-5-2, 5-3-2;
+- padrão detalhado: equilibrada, construção apoiada, 4-3-3.
+
+As coordenadas dos slots são percentuais estáticos. `y` participa da definição de setores/atores; `x` desenha o campo, não modela trajetória ou pé dominante. Alterar formação reinterpreta os mesmos índices de escalação; não redistribui automaticamente o XI.
+
+`matchBalance.ts` contém modificadores de posse, volume, qualidade, exposição, passes, precisão, faltas, consumo e pressão. `tacticalModifiers` multiplica mentalidade × estilo × formação e limita cada chave a 0,75–1,30. Mesmo padrão não implica todos os fatores iguais a 1. Nem todo motor lê todas as chaves: não explicar estilo como bônus universal de força/vitória.
+
+Expulsão deixa slot vazio; denominador setorial conserva a vaga, além dos termos numéricos específicos do modelo. Limite de cinco trocas é total, sem regra adicional de três janelas. Não há reentrada nem substituir atleta expulso por reserva para repor a vaga. Lado L/R/B não influi na matemática atual. Fase recente, entrosamento e moral não existem como fatores persistentes de entrada, embora apareçam nos requisitos.
+
+### 7.7 Estatísticas, notas e momentum
+
+`DetailedEvent`, `PlayerActions`, estatísticas e `momentumByMinute` derivam de ações do motor, não de animação da tela. Nos causais, passes/completos, recuperações, chaves, chutes, bloqueios, defesa e faltas devem conciliar com eventos. Há diferenças de semântica histórica; nunca preencher campos ausentes de partidas clássicas com dados simulados retroativos.
+
+[ratings.ts:54](src/domain/ratings.ts:54), `ratePlayer`: nota por ações cumulativas, não por overall/reputação, nem taxas normalizadas por 90. Sem minutos retorna 6; com participação parte de 6,2. Gols/assistências/chaves/defesas/ações defensivas acrescentam com caps; erros, chances perdidas, cartões e gols sofridos reduzem; precisão de passe e clean sheet por minutos têm parcelas próprias. Faixa final 3–10, uma casa. Coeficientes em `RATING_BALANCE` são originais e provisórios, não notas de fornecedor externo.
+
+`selectMvp` ignora quem não jogou e desempata pela nota exibida arredondada, depois ID em ordem de código, sem RNG. Momentum causal usa eventos (recuperação 2, progressão 5, chute `10 + 75q`), diferença limitada a −100..100; legacy usa outra composição. **Momentum é telemetria de saída**, não multiplicador psicológico que altera chances futuras.
+
+
+## 8. Energia e desenvolvimento
+
+### 8.1 Energia não é um multiplicador universal
+
+Fonte: [energy.ts](src/domain/energy.ts), `getEffectivePlayerAttributes`, `minuteEnergyCost`, `actionEnergyCost`, `recoverPlayerEnergy`.
+
+No modelo `attributes-1`, a energia corrente do `LivePlayer` é aplicada **uma única vez** aos atributos usados no lance. A curva de desgaste é `(1 - E/100)^1,25`, com perda própria por atributo: físicos como explosão/velocidade caem mais; passe, visão e cobranças caem menos. O motor novo não deve aplicar em seguida a penalidade global dos helpers antigos. Os coeficientes estão no código e são provisórios, não fisiologia validada.
+
+Consumo passivo por minuto:
+
+```text
+fatorConsumo = (1,42 - 0,78 × fôlego/99) × cargaIdade × (GK ? 0,43 : 1)
+custoMinuto = 0,34 × fatorConsumo × (0,65 + 0,35 × intensidadeLimitada)
+              × (1 + max(0, minutosEfetivamenteJogados - 60)/180)
+```
+
+Custos adicionais de pressão/sprint/desarme são respectivamente `0,30`, `0,52`, `0,22` vezes o fator de consumo. São custos por ações reais, além do passivo; pancadas leves podem retirar energia separadamente. Minutos do reserva contam a partir da entrada, não desde o início do jogo. Trocas manuais/IA do modelo novo preservam a energia real do banco em vez de restaurá-la a 100.
+
+Recuperação diária individual usa `(7 + 7 × fôlego/99) × fatorEtário × (GK ? 1,08 : 1)`, limitada a 100. O helper calcula recuperação; a política de agenda pertence à carreira. Nos modelos detalhados anteriores, a recuperação de carreira continua `8 × dias`, teto 100, sem aplicar silenciosamente a regra nova.
+
+### 8.2 Desenvolvimento real e seus limites
+
+Fonte: [development.ts](src/domain/development.ts), `TRAINING_FOCI`, `developPlayer`; integração em [roundSimulator.ts:106](src/domain/roundSimulator.ts:106).
+
+Seis focos: equilibrado, finalização, armação/passe, defesa/pressão, físico/fôlego e goleiros. O foco é do clube controlado para a próxima rodada, não uma agenda individual editável. Outros clubes usam foco equilibrado.
+
+`developPlayer` é função pura: recebe jogador, seed, minutos, nota, foco, fase/rodada; devolve novo jogador e metadados de evolução. Usa:
+
+- potencial fonte 1–10 para crescimento; teto determinístico aproximado `clamp(54 + potencial × 4 + variaçãoHash[-4..4], 1, 99)`;
+- participação real e performance: exposição por minutos, fator `0,60 + nota/10 × 0,80`, base de treino `0,12 + exposição × performance`;
+- foco (alvos `1,8`, demais `0,55`, equilibrado `1`), idade, espaço até teto e variação seeded `0,85..1,15`;
+- declínio físico a partir de 30, técnico de linha depois de 34 e habilidades de goleiro depois de 35, com curva própria;
+- atributos finais 1–99, seis casas decimais e overall derivado recalculado.
+
+Teto de potencial não rebaixa instantaneamente um atleta já acima dele. Na integração, cada membro dos elencos atuais evolui uma vez no **commit válido da rodada**. Quem não participou recebe minutos 0 e nota neutra 6 para treino, sem inventar minutos ou nota de partida. Últimos deltas e diferença de overall ficam em `attributeDevelopment`; não existe diário histórico completo de todos os treinos.
+
+`phase: 'season'` agrega 38 períodos como alternativa de chamada à API. **Não** é bônus cumulativo depois de 38 commits, não gera calendário novo e não incrementa idade. Aniversários e próxima temporada jogável continuam ausentes; logo, na temporada atual, os fatores de idade usam a idade importada.
+
+## 9. Carreira, calendário e fechamento de rodada
+
+### 9.1 Criação, calendário e classificação
+
+Fontes: [game.ts](src/domain/game.ts), `createCareer`, `createSchedule`, `autoLineup`, `validateLineup`, `standings`; [roundSimulator.ts](src/domain/roundSimulator.ts), `detailedStandings`.
+
+`createCareer` clona clubes/metadados/competição, normaliza seed para uint32, escolhe escalação automática, postura equilibrada e rodada 1. O calendário usa método circular determinístico sobre a ordem dos IDs, alterna mando e inverte confrontos no returno. Suporta quantidade ímpar com folgas, embora o dataset atual tenha vinte. Fixtures usam identidade `r{rodada}:{mandante}:{visitante}`; não há datas, fusos, adiamentos, mata-mata ou janela de transferências.
+
+Pontuação é 3 por vitória e 1 por empate; desempates são pontos, vitórias, saldo, gols pró e ID do clube. Não chamar isso de regulamento oficial de uma liga real. A forma no domínio contém a sequência de resultados concluídos; a tela recorta cinco. Ao terminar a rodada 38, a carreira fica em 39 e não inicia temporada seguinte.
+
+`autoLineup` usa onze slots históricos de 4-3-3, priorizando posição natural, depois overall e ID estável. `validateLineup` exige onze IDs distintos do clube e goleiro só no slot do gol, não naturalidade de todos os jogadores de linha. Mesmo no detalhado, o comando Autoescalar atual conserva essa ordem-base: não é otimizador de todas as cinco formações.
+
+### 9.2 Clássico: sessão temporária e commit
+
+[round.ts](src/domain/round.ts) expõe `startRoundSession`, `advanceRoundMinute`, `finishRoundSession`, `commitRoundSession`. Inicia todos os jogos da rodada, avança-os juntos até 90 e só então devolve carreira com todos os resultados e `round + 1`. O modo rápido `advanceRound` usa as mesmas partidas/seeds e o mesmo loop de minuto.
+
+Cada seed de fixture deriva de `hash(career.seed + ':' + fixture.id)`. Commit rejeita rodada incompleta/repetida, fixtures duplicadas/ausentes, confrontos e seeds inconsistentes. Sessão clássica não tem fingerprint integral nem campo de pausa: a UI controla pausa e bloqueia alteração de elenco/tática/arquivos. Não tratar `commitRoundSession` como decoder de arquivo arbitrário de partida.
+
+### 9.3 Detalhado: origem, elegibilidade e rodada
+
+[roundSimulator.ts](src/domain/roundSimulator.ts):
+
+1. `migrateCareer` cria origem clonada, mapas persistentes com energia 100 e contadores, recupera gols clássicos conhecidos, preserva rodada e usa `events-1`. Não inventa assistências/notas/cartões de jogos clássicos.
+2. `activateIndividualAttributes` materializa os 18 atributos de todos os jogadores atuais em mapa próprio e muda as próximas partidas para `attributes-1`; não reescreve origem/histórico.
+3. `startRound` usa fixtures da origem, clubes atuais projetados, energia persistente e elencos sem suspensos. Clube próprio recebe tática/escalação escolhidas; os demais, configuração padrão e IA.
+4. API direta pode cair em autoescalação quando a escalação própria contém indisponíveis; a UI é mais restritiva e exige corrigir suspenso antes de iniciar.
+5. `pauseRound`, `resumeRound`, `decideRound`, `stepMinute` e `finishRound` controlam a sessão. `decideRound` só permite comandar o próprio clube.
+6. Cada jogo termina em seu fim previsto (93–97); os já concluídos aguardam os outros, sem novos passos. Rodada só termina quando todos terminam.
+7. `commitRound` verifica status/rodada/fingerprint, conjunto de fixtures, times, seeds e ausência de resultados prévios. Grava todos os resultados, atualiza disciplina/energia/gols/assistências/tática, aplica desenvolvimento e totais de notas, incrementa rodada e retorna o clone completo.
+
+A tática final própria persiste; a escalação base da próxima rodada não é substituída automaticamente pelo XI que terminou em campo. Substituições são decisões daquela partida.
+
+### 9.4 Fingerprint e disciplina
+
+`simulationFingerprint` em [management.ts:110](src/domain/management.ts:110) é `JSON.stringify` da carreira inteira, exceto o conteúdo da watchlist. Não é hash criptográfico nem serialização canônica: alterações de representação/ordem também podem afetar a string. Serve para impedir commit sobre outra carreira; snapshots internos continuam entradas confiáveis, não conteúdo autenticado.
+
+Watchlist é exceção deliberada: observar um jogador durante a rodada não altera parâmetros da simulação e não invalida commit. Treino, atributos, transferências, energia, táticas, escalação e resultados não têm essa exceção.
+
+Disciplina no fechamento:
+
+- clube que disputou a rodada cumpre uma unidade de suspensão preexistente;
+- acumuladores recebem ações reais da partida;
+- `yellowCycle += amarelos`; novas suspensões somam `vermelhos + floor(yellowCycle/3)`; ciclo passa a `yellowCycle % 3`;
+- clube de folga não cumpre suspensão nesse laço; descanso físico da agenda inclui folga.
+
+É regra simples/provisória, não reprodução certificada de regulamento. Segundo amarelo e ciclo podem produzir parcelas aditivas. Não há tribunal, lesão persistente ou suspensões separadas por competição.
+
+### 9.5 Descanso não acontece dentro do commit
+
+`commitRound` conserva a energia final. `recoverPlayers(career, days)` aceita inteiro de 0 a 30 e soma recuperação; repetir essa função repete o descanso. **Idempotência** está em `prepareNextRound`: aplica três dias uma vez por número de rodada e grava `restedRound`.
+
+O controlador React chama `prepareNextRound` imediatamente após concluir/commitar, além de preparar antes de iniciar quando necessário. Portanto a UI normalmente mostra energia já recuperada para a próxima rodada, enquanto `lastRound` mantém o snapshot final sem esse descanso. Não há calendário real de três dias nem botão livre para recuperar indefinidamente.
+
+## 10. Gestão, mercado e finanças
+
+Fonte: [management.ts](src/domain/management.ts). É um incremento **opt-in e provisório**, não um sistema econômico completo.
+
+### 10.1 Estado e projeção
+
+`upgradeManagement` preserva carreira detalhada e passa ao schema 3. `Management` guarda `startedRound`, `watchlist`, `transfers` e `ratingTotals`. Cada `Transfer` é `{ round, playerId, from, to, amount }`: não há duração de contrato, salário negociado, bônus, taxa ou estado de contraproposta.
+
+`baseClubs` reconstrói propriedade pela origem e ledger ordenado até a rodada pedida. `currentClubs` sobrepõe atributos/overall atuais no modelo novo. Assim é possível consultar dono histórico, **mas não voltar o vetor de atributos no tempo**. A evolução só guarda vetor atual/últimos deltas.
+
+Economia usa o overall/idade da base histórica. `financialCareer` e a projeção financeira impedem que treino reprecifique uma compra antiga ou a torne inválida no load. O preço exibido não deve ser explicado como fórmula aplicada ao overall evoluído visível.
+
+### 10.2 Fórmulas efetivamente implementadas
+
+Valores monetários são inteiros em reais simulados, não dados financeiros reais:
+
+```text
+valor = round(overallBase³ × max(0,45, (45 - idade)/20) / 1000) × 10000
+salárioReferência = max(1000, round(valor/2000) × 100)
+caixaInicial = round(20% × soma dos valores do elenco da origem)
+caixaAtual = caixaInicial + vendas no ledger - compras no ledger
+folhaAtual = soma dos salários de referência da propriedade atual
+limiteFolha = round(130% × folha do elenco da origem)
+pedido = round(valor × (titularFinanceiro ? 1,25 : 1,05))
+interesseAtleta = overallBase <= média de TODO elenco comprador + 12
+```
+
+“Titular financeiro” deriva da autoescalação sobre a força-base/propriedade atual, não do XI escolhido pelo usuário nem do XI ao vivo. Antes da gestão, a consulta do Mercado usa `sourceStarter`; o marcador **T** no Elenco usa a escalação realmente escolhida. São três conceitos distintos.
+
+Vendedor aceita apenas se não for o clube próprio e se ainda puder autoescalar após remover o atleta (um GK e dez de linha). Não garante substituto ideal por posição ou elegibilidade disciplinar de todos. `transferPreview` dá motivo por prioridade: já próprio, falta de interesse do atleta, inviabilidade do vendedor, caixa insuficiente ou folha excedida.
+
+### 10.3 Compra e observação
+
+`finalizeTransfer` exige gestão v3, rodada não ativa (parâmetro fornecido pelo chamador), preview elegível e oferta safe integer entre pedido e caixa. Acrescenta transferência para o clube gerenciado na rodada corrente ainda não jogada. Não altera `origin`; projeção disponibiliza jogador no elenco. A interface confirma a compra e passa a existência real de sessão como bloqueio, inclusive pausada.
+
+É conclusão imediata, não leilão, espera de dias ou sequência de negociações. É possível oferecer mais que o pedido dentro do caixa, mas isso não cria um sistema de contrapropostas. `toggleWatchlist` só muda metadado e continua permitido durante sessão.
+
+`ratingTotals` agrega notas detalhadas existentes (soma e aparições), não atribui notas a jogos clássicos. Salário é referência para limite de folha: **não é debitado a cada rodada/mês**. Caixa varia só pelo ledger de transferências, sem bilheteria/receitas/pagamentos recorrentes.
+
+### 10.4 Sistemas ausentes
+
+Não há venda pelo gestor, empréstimo, agentes livres reais, recrutamento de base, negociação salarial, contrato de atleta com prazo, comprador IA, reposição automática do vendedor, contabilidade operacional, comercial, mídia ou reputação viva. A opção “Livre” no filtro retorna vazio com explicação, não gera jogadores fictícios para preencher a tela.
+
+## 11. Persistência e validação
+
+### 11.1 Estado em memória e exportação manual
+
+Não há localStorage, IndexedDB, banco, backend ou autosave no fluxo implementado. Download usa Blob/object URL e input de arquivo lê JSON. Disparar download limpa `dirty` com mensagem para conferir o arquivo; não prova que o usuário concluiu a gravação no disco. `beforeunload` avisa quando há estado sujo/sessão, sujeito à política do navegador; não salva nada.
+
+Apenas carreira entre rodadas é exportável. Sessão, RNG parcial, timer, velocidade, seleção de tela, filtros, mensagens e `lastRound` não são salvos. Snapshots de partida são serializáveis para uso interno/testes, mas não existe importação pública de partida parcial.
+
+### 11.2 Codecs e limites
+
+- [save.ts](src/domain/save.ts): `decodeCareerSave`/`encodeCareerSave` despacham pela versão. Limite de entrada unificada 32 MiB UTF-8 antes do parse; sem migração automática ou consulta ao dataset local.
+- [classicSave.ts](src/domain/classicSave.ts): `decodeSave`/`encodeSave`, schema 1/mvp-1, limite 8 MiB. Valida tipos/faixas, IDs únicos, clube de cada jogador, elencos viáveis, escalação, calendário canônico completo e resultados exatamente anteriores à rodada corrente; confere seed/eventos/estatísticas.
+- [detailedSave.ts](src/domain/detailedSave.ts): `decodeDetailedSave`/`encodeDetailedSave`, schema 2/3/detailed-1, limite 32 MiB. Decodifica origem pelo codec clássico e valida relações adicionais do estado detalhado.
+- Encoders validam o próprio texto com decoder antes de devolvê-lo. Ser TypeScript válido não basta para ser um save aceito.
+
+Schema de save não é simplesmente a interface TypeScript. Por exemplo, a camada mutável de atributos fica no mapa detalhado dedicado, não inserida na origem v1. Nem todo objeto Zod é `.strict()`: campos desconhecidos podem ser descartados em algumas partes; estruturas próprias de atributos/packing são estritas. Não prometer rejeição universal de qualquer chave extra.
+
+### 11.3 Validação detalhada relacional
+
+O decoder verifica, entre outras relações:
+
+1. IDs de `players` exatamente iguais aos da origem; `attributeDevelopment` presente/coerente somente com `attributes-1`; gestão presente exatamente em v3.
+2. Foco e 18 chaves válidos, atributos 1–99 com até seis decimais, deltas limitados e precisão correta, overallDelta inteiro; mapa sem atletas extras/faltantes.
+3. Migração/rodada/descanso temporalmente coerentes; lineup com onze distintos do clube atual e GK no gol. Suspensão pode existir na seleção salva: início é outra validação.
+4. Ledger financeiro/propriedade reproduzido na ordem das rodadas, usando os mesmos critérios de compra, sem futuro/destino errado/vendedor sem propriedade. Totais de notas recalculados.
+5. Resultados exatamente nos fixtures entre origem e rodada atual, sem buracos/extras, seeds corretas e participantes pertencentes aos clubes **na rodada histórica**.
+6. Eventos com IDs únicos, ordem cronológica, jogador/equipe corretos, campos compatíveis com tipo/modelo; estatísticas, gols/assistências/cartões conciliados.
+7. Nos modelos causais: sequência/setor/fase, criação por passe real, finalização em contexto válido, assistência do criador, cartões vinculados ao infrator da falta e cobranças especiais ligadas à falta/reinício apropriados.
+8. Momentum aponta eventos reais do minuto; notas/MVP têm participantes/faixas coerentes e MVP com maior nota.
+
+A validação é forte em **consistência**, não uma assinatura anti-cheat. Não reexecuta toda a partida pelo RNG para autenticar o placar; não reconstitui integralmente energia, suspensão/ciclo, notas, valores numéricos de momentum ou evolução histórica. Proveniência `source.sha256` tem formato verificado, mas não é checksum do save nem assinatura; carregar não exige o ZIP original nem atualiza a carreira pelo dataset instalado.
+
+### 11.4 Packing sem perda
+
+`packEvents`/`unpackEvents` compactam transporte de circulação em `events-1`/`attributes-1`: recovery/pass/progression/turnover viram tuplas com índice original e dicionários de strings. Eventos decisivos continuam legíveis como objetos. Tuplas conservam campos necessários e a ordem; não é gzip, descarte de passes ou reconstrução de estatísticas fictícias.
+
+A expansão acontece **antes** do schema/validação relacional. Dicionários/índices/colisões/modelos são verificados. Há limite agregado de 600.000 eventos expandidos no transporte empacotado e 100 MiB da representação JSON dos eventos expandidos; entrada permanece até 32 MiB. Esses limites não constituem prova de uso máximo de RAM/tempo. Modelo legacy não ganha esse packing causal.
+
+### 11.5 Projeção não é arquivo de save
+
+[careerView.ts](src/domain/careerView.ts) produz uma visão no formato `Career` para telas comuns, com clubes atuais e resumo dos resultados detalhados. Perde campos detalhados e pode representar minutos/gols incompatíveis com v1. **Nunca exportar `careerView(detailed)` como save clássico.** O controlador exporta `detailed ?? career` pelo codec correto.
+
+Projeções são leitura por convenção, não deep clones garantidos nem árvores congeladas em runtime. Não mutar seus objetos achando que a origem está isolada em todos os níveis. `origin` também é imutável por disciplina de uso/cópia, não por `Object.freeze` global.
+
+## 12. Interface e controlador
+
+### 12.1 Composição e estado canônico
+
+[App.tsx](src/App.tsx) importa o dataset estático, instancia [useCareerController](src/hooks/useCareerController.ts) e compõe moldura/telas. Não há router por URL, provider remoto ou recuperação automática de carreira no bootstrap.
+
+O controlador usa reducer com `career`, `detailed`, sessões clássica/detalhada, `lastRound`, velocidade, pausa, dirty, busy, status e erro. Quando detalhado está ativo, **`detailed` é canônico** e `career` é projeção para componentes comuns. Alterar escalação por tela comum copia apenas lineup para a carreira detalhada, não sobrescreve a origem pela projeção.
+
+`active` significa existir sessão, **inclusive pausada**. Sessão, RNG, timer, pausa, velocidade e snapshot final pertencem ao controlador, não à tela Rodada. Navegar entre abas não reinicia partida. Erro de domínio preserva estado pré-ação, pausa e apresenta mensagem central; não aplica metade do commit.
+
+O timer dispara um tick por intervalo: 650 ms (1x), 325 ms (2x), 162,5 ms (4x), 16 ms (Turbo). Não há catch-up de tempo de parede nem promessa de cadência exata sob throttling do navegador. Rápido executa sincronamente na main thread, sem Web Worker; a velocidade não entra no cálculo esportivo.
+
+### 12.2 Telas reais
+
+| Tela/arquivo | Conteúdo e operações |
+|---|---|
+| [ClubPickerScreen](src/screens/ClubPickerScreen.tsx) | Busca de clubes sem acentos, seleção por radio, força simulada e criação da carreira |
+| [DashboardScreen](src/screens/DashboardScreen.tsx) | Estádio/capacidade, próximos confrontos, último resultado e acesso ao elenco; resumo do jogo continua usando componente clássico |
+| [SquadTacticsScreen](src/screens/SquadTacticsScreen.tsx) | Onze slots, autoescalação, três posturas clássicas ou controles detalhados, energia/suspensão reais, ficha individual e foco de treino quando ativados |
+| [LiveRoundScreen](src/screens/LiveRoundScreen.tsx) | Rodada clássica, placares simultâneos, pausa/passo/finalização, resumo de gols/chutes; sem central detalhada |
+| [DetailedLiveRoundScreen](src/screens/DetailedLiveRoundScreen.tsx) | Central com placar/relógio, velocidades, campo, técnico, estatísticas, feed, momentum, tabela projetada e pós-jogo |
+| [CompetitionsScreen](src/screens/CompetitionsScreen.tsx) | Classificação, rodadas/resultados, artilharia/líderes e ficha de clube; só competições carregadas |
+| [MarketScreen](src/screens/MarketScreen.tsx) | Filtros/ordenação/ficha, ativação de gestão, observação e compra; sem venda/empréstimo |
+
+Navegação real: Clube, Elenco & Tática, Rodada, Campeonatos & Ligas, Mercado. O App atual conecta **uma** competição. Seletor preparado para receber uma lista não significa carregamento de outras ligas ou mundo multicompetição implementado.
+
+### 12.3 Ciclo de vida das telas
+
+Dashboard, Elenco e Rodada são montados condicionalmente: saindo, perdem seleções/subabas locais, mas não a sessão central. Competições e Mercado ficam montados com `hidden`, preservando filtros/ordenação/fichas entre abas. A key é o clube controlado; importar diretamente outra carreira do mesmo clube pode preservar consulta local. Não prometer reset universal de filtros a cada importação.
+
+### 12.4 Central detalhada e componentes
+
+- [MatchScoreboard](src/components/detailed/MatchScoreboard.tsx): nomes/escudos, gols/autores, relógio com acréscimos e progresso.
+- [MatchPitch](src/components/detailed/MatchPitch.tsx): campo único com as duas equipes, posições **fixas por slot/formação**, espelhamento, energia/notas e marcas reais. Número é vaga, não número oficial de camisa. Sem bola móvel, tracking, drag-and-drop ou física.
+- [LiveDecisions](src/components/detailed/LiveDecisions.tsx): mentalidade/estilo/formação, duas seleções para troca rápida e formulário alternativo. Comanda sempre o clube próprio, mesmo consultando jogo de outra equipe. Decisão aceita pausa a rodada atomicamente para revisão.
+- [TacticsControls](src/components/detailed/TacticsControls.tsx): inputs controlados e opções validadas; pré-jogo e técnico ao vivo usam caminhos diferentes.
+- [LiveMatchStats](src/components/detailed/LiveMatchStats.tsx): posse, chutes/alvo/fora/bloqueios, recuperações altas, grandes chances/xG, bolas paradas/faltas/cartões/defesas/passes; barras e tabela alternativa.
+- [LiveEventFeed](src/components/detailed/LiveEventFeed.tsx): eventos-chave reais, mais recentes primeiro e histórico com posição preservada; não mostra toda circulação nem inventa narração por RNG.
+- [MomentumChart](src/components/MomentumChart.tsx): série real −100..100, positivo mandante, negativo visitante, marcadores e alternativa tabular. Não é probabilidade de gol.
+- [RoundOverview](src/components/detailed/RoundOverview.tsx) e [liveStandings.ts](src/domain/liveStandings.ts): placares/tabela parcial com variação desde início da rodada, sem gravar estado definitivo por tick.
+- [IndividualAttributes](src/components/detailed/IndividualAttributes.tsx): 18 valores, últimos deltas, overallDelta e sete avaliações posicionais; não cria novas posições na fonte.
+- [DetailedMatchDetails](src/components/detailed/DetailedMatchDetails.tsx): revisão de resultados salvos com estatísticas, eventos, notas/MVP e fluxo. Ramo opcional com snapshot pode exibir dados adicionais, mas import não reconstrói ações completas da partida.
+- [PlayerPitch](src/components/detailed/PlayerPitch.tsx) é representação alternativa por equipe no ramo opcional de detalhes; a central atual usa `MatchPitch`.
+
+Ao concluir, `lastRound` mantém snapshot em memória para pós-jogo. Save conserva resultado/eventos/estatísticas/notas, não esse snapshot integral com ações e energias. Após recarregar/importar, histórico continua consultável, mas não há reconstrução de toda a ficha live.
+
+### 12.5 Consultas de competição e mercado
+
+Classificação mostra campanha e cinco últimos resultados; ranking esportivo é capturado antes de ordenação visual. Faixas de líder/top4/últimos4 são **ilustrativas**, sem executar vaga continental/acesso/rebaixamento. Rodadas exibem detalhes completos quando há `DetailedResult`, resumo clássico no restante.
+
+Líderes da tela vêm de resultados concluídos, com deduplicação por fixture: gols, assistências conhecidas e média aritmética de notas disponíveis por aparição, sem ponderação por minutos (não guardados no resultado). Não inventa assistência/nota clássica. Clube apresentado é atual; não significa que todos os gols aconteceram nesse clube. O helper separado `topScorers` do domínio usa clube da origem; não confundir suas limitações com a consulta da tela.
+
+Mercado filtra nome, posição, faixas de idade/overall, titular/reserva/livre/observado, clube e tetos de valor/salário. Antes da gestão valores monetários não são apresentados como conhecidos. Ficha permite oferta/preview e confirmação de compra; com atributos ativos também inclui ficha de 18 valores. Dados são filtrados/renderizados em memória, sem paginação, virtualização ou serviço de scouting com informação incompleta.
+
+### 12.6 Bloqueios e arquivos
+
+| Operação | Durante sessão ativa/pausada |
+|---|---|
+| Consultar abas, resultados, mercado | Permitido |
+| Observar jogador (gestão ativa) | Permitido; não invalida fingerprint |
+| Salvar/carregar/nova carreira | Bloqueado |
+| Alterar escalação/tática de pré-jogo/foco | Bloqueado |
+| Ativar motor/atributos/gestão | Bloqueado |
+| Concluir compra | Bloqueado |
+| Decisão tática/substituição ao vivo | Permitida pelo caminho próprio; pausa após aplicar |
+
+`load` lê o arquivo assincronamente, valida antes de confirmar substituição, reconsulta estado corrente depois do await e não substitui sessão iniciada nesse intervalo. Arquivo inválido/cancelado preserva carreira. `newCareer` confirma abandono. Pausar não libera operações de arquivo/gestão que afetem a simulação.
+
+### 12.7 Layout, componentes compartilhados e acessibilidade
+
+- [TopBar](src/components/layout/TopBar.tsx), [NavBar](src/components/layout/NavBar.tsx), [StatusStrip](src/components/layout/StatusStrip.tsx), [RetroPanel](src/components/layout/RetroPanel.tsx): moldura persistente, mini-placar e mensagens.
+- [RetroTable](src/components/layout/RetroTable.tsx): colunas genéricas, ordenação estável local (asc/desc), dados numéricos/locale pt-BR, caption, `aria-sort` e rolagem própria. Filtros pertencem às telas, não à tabela.
+- [ClubName](src/components/ClubName.tsx): nome/escudo com fallback; escudo aceito como data URI PNG, não URL externa arbitrária de save.
+- [ClubQuickView](src/components/ClubQuickView.tsx): ficha não modal de clube/elenco, não tela financeira.
+- [MatchDetails](src/components/MatchDetails.tsx): resumo clássico, inclusive no último jogo do Dashboard detalhado projetado.
+
+[style.css](src/style.css) importa [retro90s.css](src/styles/retro90s.css); [market.css](src/styles/market.css) complementa Mercado. Tahoma/fontes locais, cinza/verde/navy, números tabulares, bevel por bordas sem sombras; central responsiva e tabelas com scroll interno. CSS contém overrides posteriores: ler regra efetiva, não só a primeira ocorrência de uma classe. Standalone tem CSS próprio e outra composição; não atribuir o visual retrô inteiro ao HTML mínimo.
+
+Há skip-link, labels/fieldsets, foco visível, status/alertas, cabeçalhos ordenáveis, listas textuais do campo, progress de energia, alternativas tabulares e reduced-motion. Isso não equivale a auditoria WCAG ou teste com leitor de tela. Sem seletor de tema escuro funcional nesta base.
+
+## 13. Fluxos integrados
+
+### 13.1 Nova carreira até resultado clássico
+
+```text
+ClubPicker.onStart(id)
+ → controller.start: seed crypto + createCareer(dataset,id,seed)
+ → Career v1 canônico, cópia própria dos dados
+ → escalação/tática → advanceRound OU startRoundSession
+ → startMatch/advanceMatchMinute por fixture (seed própria)
+ → todos jogos concluídos → commit da rodada
+ → round+1 + classificação/consultas derivadas
+ → encodeCareerSave → codec v1 → download JSON manual
+```
+
+### 13.2 Ativação detalhada e individual
+
+```text
+confirmação da pessoa
+ → migrateCareer: origin preservada, DetailedCareer events-1/v2
+ → prepareNextRound: descanso uma vez por número de rodada
+ → [opcional] activateIndividualAttributes: mapa atual + attributes-1
+ → [independente/opcional] upgradeManagement: v3 + ledger/watchlist
+ → currentClubs: origem + transferências + atributos atuais
+ → careerView: resumo para telas comuns, NÃO um save v1
+```
+
+Ativar gestão desde clássico passa primeiro pela migração detalhada; ativar atributos exige detalhado. Carregar v1/v2/v3 não executa essas ativações sozinho. Não há downgrade automático.
+
+### 13.3 Rodada detalhada com decisão
+
+```text
+controller: prepareNextRound → startRound
+ → projeta clubes/energia, filtra suspensos, guarda fingerprint
+ → fachada startDetailedMatch escolhe modelo
+ → timer/passo → stepMinute das partidas ainda ativas
+ → decisão do técnico → decideRound (somente próprio clube) → pauseRound
+ → resume/finish usa o mesmo loop e RNG
+ → todas finished → commitRound (validação integral da rodada)
+ → resultados + disciplina/energia + evolução + notas + round+1
+ → controller.completed: descanso idempotente, careerView,
+                         limpa sessão, guarda lastRound em memória
+ → UI habilita exportação pelo estado canônico detalhado
+```
+
+Não há resultados definitivos intermediários a serem revertidos: tabela ao vivo é projeção temporária. Minutos/nota usados em evolução vêm do snapshot final, não do texto da interface nem de expectativa aleatória.
+
+### 13.4 Compra com impacto em campo e histórico
+
+```text
+Market: jogador projetado + preço-base → transferPreview
+ → confirmação e finalizeTransfer(active=false)
+ → append ledger (round,from,to,amount), origem intacta
+ → currentClubs reconstrói propriedade
+ → careerView mostra reforço → escalação própria pode escolhê-lo
+ → próximo startRound usa novo elenco
+ → save v3 reexecuta ledger e valida participantes por rodada histórica
+```
+
+Compra não altera jogos anteriores nem regenera ID de jogador. Desenvolvimento não altera retroativamente preço/interesse de compra assinada. Propriedade histórica é recuperável; atributos históricos completos não são.
+
+### 13.5 Importação de save
+
+```text
+input File → limite de tamanho → file.text
+ → decodeCareerSave (parse + despacho)
+ → origem/calendário/ledger/eventos/mapas/estatísticas validados
+ → confirmar substituição da carreira atual
+ → reducer.replace (sem sessão ativa)
+ → canônico v1 OU detailed + projeção
+ → navegação/consultas recalculadas; sem ativação de modelo novo
+```
+
+Dados do save são autocontidos; atualizar dataset local não atualiza silenciosamente uma carreira carregada. Chaves/shape não devem ser confiados apenas porque o arquivo termina em `.json`.
+
+## 14. Testes e evidências
+
+### 14.1 Mapa de testes existentes
+
+| Área | Arquivos e contratos cobertos pelo código dos testes |
+|---|---|
+| Clássico/calendário/save | [game.test.ts](tests/game.test.ts), [match.test.ts](tests/match.test.ts), [round.test.ts](tests/round.test.ts); temporada, escalação, seeds, rápido/passos, snapshots/imutabilidade, commits inválidos |
+| Compatibilidade histórica | [engine-baseline.ts](tests/helpers/engine-baseline.ts); hashes de 90 confrontos e saves clássicos capturados antes da extração |
+| Dados/importação | [importer.test.ts](tests/importer.test.ts); CSV e fonte real opcional, contratos/persistibilidade |
+| Táticas/notas/detalhado | [tactics-ratings.test.ts](tests/tactics-ratings.test.ts), [detailed-engine.test.ts](tests/detailed-engine.test.ts), [matchEngine.test.ts](tests/matchEngine.test.ts) |
+| Integração/descanso/temporada | [detailedIntegration.test.ts](tests/detailedIntegration.test.ts); 38 rodadas, estado projetado, migração e descanso |
+| Saves causais/decisões | [causalSave.test.ts](tests/causalSave.test.ts), [detailedDecisionSave.test.ts](tests/detailedDecisionSave.test.ts); packing, adulterações, 101 decisões, assistência/cartão/reinícios |
+| Gestão/tabela parcial | [management.test.ts](tests/management.test.ts), [liveStandings.test.ts](tests/liveStandings.test.ts); compra/ownership/ledger, compatibilidade e não duplicar projeções |
+| Atributos/energia/treino | [attributes.test.ts](tests/attributes.test.ts), [energy.test.ts](tests/energy.test.ts), [development.test.ts](tests/development.test.ts) |
+| Motor individual/reparos | [attributeMatchEngine.test.ts](tests/attributeMatchEngine.test.ts), [attributeReview.test.ts](tests/attributeReview.test.ts); duelos/causalidade/especialistas/energia/partição não gol |
+| Integração individual | [attributeIntegration.test.ts](tests/attributeIntegration.test.ts); v2/v3, mapa, evolução única, economia preservada e temporada mista |
+| UI real | [tests/browser](tests/browser); cenários clássicos/retrô/detalhados/central/gestão/atributos no Edge |
+| HTML alternativo | [ui-smoke.test.cjs](tests/ui-smoke.test.cjs); DOM simulado, não navegador real |
+
+O nome antigo de uma suíte não identifica necessariamente o algoritmo exercitado: `detailed-engine.test.ts` chama a fachada sem modelo e hoje recebe `events-1` por padrão. Para provar legacy, procurar marca/default de compatibilidade e asserções reais. Ler testes mostra intenção/cobertura, **não prova que passaram nesta máquina agora**.
+
+### 14.2 Histórico de validação, não reexecução desta documentação
+
+A última entrada de implementação em [PROGRESSO.md](PROGRESSO.md) registra, em 16/12/2026, 145/145 testes de domínio/importação sem falhas/ignorados, build/tipagem, smoke HTML 1/1, Edge 15/15 em desenvolvimento e 15/15 em produção e audit sem vulnerabilidades conhecidas. Há avisos não bloqueantes de comentários Zod e bundle ~868 kB. Esses são resultados históricos da implementação, **não novas execuções da tarefa documental**.
+
+Esta revisão foi construída por inspeção dos fontes, configuração, contratos e testes seletivos, com cruzamento de relações/símbolos e dados locais resumidos. Não executou o legado nem leu saves pessoais. As verificações documentais e o diff final são registrados na entrada própria do progresso; não há necessidade de iniciar navegador para uma alteração exclusivamente Markdown.
+
+### 14.3 Calibração e experimento
+
+- [docs/relatorio-calibracao-events-1.md](docs/relatorio-calibracao-events-1.md): bateria seeded de cenários do motor causal de cinco atributos, com limites e achados.
+- [docs/relatorio-experimento-atributos.md](docs/relatorio-experimento-atributos.md): 200 jogos por perfil sintético (400 no total), energia/ações/qualidade e contraste técnico/pressionador de overall parecido.
+- [scripts/experiment-attributes.ts](scripts/experiment-attributes.ts): reproduz fixtures/experimento sem usar saves pessoais.
+
+Não extrapolar esses ensaios para avaliações de atletas reais ou promessa de superioridade universal de uma tática. O relatório final preserva o achado negativo de que o perfil técnico **não** teve conversão empírica maior naquela mistura; qualidade recebida e probabilidade condicional numa chance igual são perguntas distintas. Coeficientes ainda não foram validados contra dados empíricos de futebol real.
+
+## 15. Estado atual, limites e planejamento
+
+### 15.1 Matriz de implementação
+
+| Sistema | Estado atual |
+|---|---|
+| Liga de teste/temporada única/calendário/tabela | Implementado; regras locais, recorte não oficial |
+| Elenco, autoescalação e três posturas clássicas | Implementado |
+| Quatro algoritmos/versionamento compatível | Implementado, ativação explícita; modelos antigos preservados |
+| Táticas/formações/substituições/IA detalhada | Implementado, heurístico/provisório; regras/IA diferem por modelo |
+| Energia/cartões/suspensões/descanso | Implementado no detalhado; agenda simplificada, sem condição clínica persistente |
+| 18 atributos/overall/treino/evolução | Implementado opt-in; valores sintéticos e curvas provisórias |
+| Campo 2D/feed/estatísticas/momentum/notas/MVP | Implementado como visualização/telemetria, não física |
+| Competição/líderes/ficha de clube | Implementado para dados carregados; App atual só uma liga |
+| Mercado/observação/compras/caixa/limite de folha | Parcial e opt-in; economia-base simplificada, sem folha debitada |
+| Save v1/v2/v3 e packing causal | Implementado entre rodadas; sem autenticidade criptográfica/replay total |
+| HTML autossuficiente | Implementado, somente clássico mínimo; gerado local |
+| Próxima temporada/envelhecimento integrado | Planejado; API de desenvolvimento agregada não é essa transição |
+| Múltiplas divisões, acesso/rebaixamento/copas | Planejado; faixas da tabela não executam essas regras |
+| Contratos completos/vendas/empréstimos/mercado IA/scouting | Planejado; filtro Livre não é agente livre |
+| Moral/entrosamento/fase recente como fatores | Planejado; forma exibida não realimenta motor |
+| Patrocínios/fornecedor/TV/cota/PPV/sócio/naming rights | Requisitos registrados, não implementados |
+| Reputação/torcida viva/continuidade após saída do treinador | Requisitos registrados, não sistema de carreira pronto |
+| Autosave/save parcial/backend/desktop empacotado | Ausente ou decisão futura, não recursos disponíveis |
+
+### 15.2 Limites esportivos concretos
+
+Não há impedimento, laterais/arremessos, clima/árbitro/VAR, coordenadas métricas de falta, trajetória física, disputa aérea contínua, seleção manual de cobrador, três janelas de troca, abandono por mínimo de atletas, intervalo próprio, prorrogação ou shootout. GK pode construir/cobrar no modelo individual, mas não é escolhido como infrator nas listas de jogadores de linha das faltas. Esses limites não invalidam o loop jogável; delimitam o que não se deve inferir dele.
+
+Pancada causal significa evento e redução de energia, não lesão com duração/tratamento/indisponibilidade. Energia zero não retira automaticamente o jogador. Momentum não causa moral. Potencial não é força inicial. Reputação/capacidade não entram diretamente no chute; `sourceLevel` influenciou geração histórica da força-base, portanto não existe independência absoluta dos metadados de origem.
+
+### 15.3 Limites técnicos e pontos de atenção conhecidos
+
+Constatações abaixo são de leitura de código; quando não reproduzidas dinamicamente nesta tarefa, não são apresentadas como falhas confirmadas em navegador:
+
+- Projeções e origem são leitura por convenção, não deep readonly garantido; snapshots internos não são validados como arquivos públicos.
+- Fingerprint é string JSON não canônica, não autenticação. Save valida consistência, não reexecução integral do RNG/treino/disciplina.
+- Ownership histórico é replayável; vetor histórico de atributos e ações/energias completas de cada partida não são guardados.
+- `topScorers` em `roundSimulator.ts` conserva `clubId` da origem após transferências; a tela de líderes faz consulta própria e mostra clube atual. Escolher a API certa para nova funcionalidade.
+- Autoescalar mantém ordem-base 4-3-3 mesmo com outra formação selecionada; não é otimização posicional universal.
+- UI rápida é síncrona, sem Worker; tabelas/dataset são locais em memória e sem virtualização/lazy loading por tela. Bundle grande/avisos existem; desempenho em hardware fraco não foi medido nesta análise.
+- Competições/Mercado ocultos continuam montados. Listener global Escape de `ClubQuickView` pode continuar ativo com ficha da aba oculta; efeitos/foco precisam ser considerados em mudanças futuras. A ficha de atributos do Elenco não implementa a mesma gestão de foco das fichas Mercado/Campo. São pontos de atenção estáticos, não resultados de teste dinâmico desta documentação.
+- Estado local de consulta pode sobreviver à importação direta do mesmo clube pela key usada. Filtros não são persistência de carreira.
+- Dashboard usa resumo clássico para último jogo detalhado; histórico completo fica em Competições/central. Snapshot pós-jogo completo some ao recarregar.
+- Navegadores além do Edge, celular físico e leitores de tela não constam da validação final citada; não afirmar conformidade universal.
+- `README.md`, `CLAUDE.md` e docs contêm trechos históricos. Por exemplo, a antiga referência a `LEIA-ME.md` precede sua renomeação; o arquivo atual é `README.md`. Este documento não reescreve todo o histórico.
+
+Não foi realizada auditoria exaustiva de segurança/performance, nem levantamento de todos os estados combinatórios de regras. Questões não confirmadas devem ser verificadas com teste específico antes de uma proposta virar correção. Nenhum desses pontos foi corrigido como parte desta tarefa exclusivamente documental.
+
+### 15.4 Planejamento comercial não é implementação
+
+[docs/requisitos-discutidos.md](docs/requisitos-discutidos.md) registra: master/manga/outros espaços, fornecedor, TV/transmissão/cota coletiva/PPV, planos de sócio e naming rights, ao menos três perfis relativos ao porte atual, escolha de garantias e bônus, direitos coletivos e reputação viva. Fórmulas/coefs e sequência final seguem pendentes. Não reutilizar as fórmulas econômicas de compra como se já fossem contratos comerciais; não inventar três ofertas monetárias universais nem hierarquia por nome de clube.
+
+## 16. Extensão segura e manutenção
+
+Esta seção orienta onde uma mudança precisa tocar; **não autoriza implementá-la** nem exige reaproveitar código que seja inadequado. Sistemas novos dependem de aprovação/escopo/testes conforme [CLAUDE.md](CLAUDE.md).
+
+### 16.1 Invariantes que não podem se perder
+
+1. Domínio sem React/DOM/I/O; UI despacha comandos e exibe projeções.
+2. Mesmo loop/RNG por partida para rápido e ao vivo; preservar ordem de sorteios dos modelos históricos.
+3. Migrações/ativações explícitas, sem mudar modelo ao importar save antigo.
+4. Separar schema de save, engineVersion, simulationModel e stateVersion.
+5. Origem/histórico preservados; IDs estáveis e propriedade por rodada para validar participantes antigos.
+6. Uma rodada compromete todos os jogos uma vez; consulta/tabela parcial não grava placar definitivo.
+7. Fadiga aplicada uma vez no caminho do modelo correto; não combinar helpers homônimos indevidamente.
+8. Desenvolvimento usa participação real no commit e não soma bônus de temporada depois de 38 incrementos.
+9. Preço/contrato histórico não muda por projeção atual; rebalanceamento econômico exige estratégia própria/versionamento.
+10. Exportar o estado canônico, nunca projeção reduzida ou snapshot parcial não suportado.
+
+### 16.2 Superfícies de mudança por tipo
+
+| Mudança proposta | Áreas que precisam ser avaliadas juntas |
+|---|---|
+| Atributo novo/peso/escala | `attributes`, geração, motor individual, energia/desenvolvimento, codec, ficha, experimento e compatibilidade |
+| Evento/estatística nova | `detailedTypes`, motor, ações/notas, momentum, packing/validação relacional, feed/detalhes e invariantes |
+| Alteração matemática | Modelo explícito/compatibilidade, constantes, RNG, testes rápidos/live, baterias de seeds; não trocar apenas coeficiente de modelo congelado sem decisão |
+| Comando ao vivo | `MatchCommand`, validação por modelo, decisões/pause no controlador, fingerprint/histórico, UI e codec de resultado |
+| Formação/posição | `Position` versus aliases, slots/setores, autoLineup, GK/linha, IA/trocas, pitch e validação de lineup/save |
+| Próxima temporada | Identidades de temporada/fixture, calendário, idade, disciplina, descanso/treino, ownership/contratos/economia, migração/save e fluxo UI; não basta chamar phase season |
+| Contrato/comercial/folha recorrente | Estado próprio e ledger temporal, termos assinados, idempotência de pagamentos, projeções/forecast separados de caixa e validação por replay |
+| Múltiplas competições | Contrato hoje singular, participante/calendário/regras, disciplina por competição, contexto/seed, histórico, UI e save; seletor sozinho não resolve |
+| Save parcial/autosave | Contrato público novo, validação do snapshot/RNG/comandos, transação de rodada/recovery, retomada UI e limites; não exportar objeto interno sem especificação |
+| Otimização/Worker | Preservar transições/determinismo, serialização, fronteiras de comandos/pausa, atomicidade e testes de equivalência |
+
+### 16.3 Roteiro de verificação para futuras tarefas
+
+- Ler instruções/progresso/este documento e conferir Git antes de alterar.
+- Determinar explicitamente modelo e formato afetados; registrar decisão relevante em documento específico/escopo.
+- Inspecionar função produtora, consumidores, codec e testes do campo; não estender só a interface TypeScript.
+- Manter testes históricos e acrescentar regressões da nova regra/fluxo; usar seeds pareadas para efeitos causais.
+- Para UI previewável, executar o fluxo real e conferir conteúdo/erros/interações/responsividade pertinente, não apenas build.
+- Registrar o que foi realmente executado versus lido/histórico; não declarar ZIP opcional exercitado se foi ignorado.
+- Atualizar este arquivo na mesma tarefa quando comportamento, relações, limites ou contratos mudarem; atualizar `PROGRESSO.md` com validação e situação de publicação.
+- Revisar diff e caminhos; não incluir dados locais/saves/credenciais/artefatos gerados. Não executar referências legadas nem fazer merge em main sem autorização.
+
+## 17. Índice de referências
+
+### 17.1 Primeiras leituras por pergunta
+
+| Pergunta | Ponto de partida |
+|---|---|
+| Como começa e avança uma carreira? | `game.createCareer`/`advanceRound`; `roundSimulator.startRound`/`commitRound`; `useCareerController.reducer` |
+| Qual algoritmo está em uso? | `DetailedCareer.simulationModel`, `matchEngine.startDetailedMatch`/`stepMinute`; fallback de `startRound` |
+| Como muda chance de gol? | `game.advanceMatchMinute` (clássico), `legacyMatchEngine.stepMinute`, `matchEngine.stepMinute`, `attributeMatchEngine.shotConversionProbability` |
+| Onde estão pesos/táticas? | `attributes.POSITION_WEIGHTS`; `matchBalance`; `tactics.tacticalModifiers` |
+| Quem ganha assistência/nota? | Passe criador/goal nos motores; `ratings.ratePlayer`; validação `detailedSave.validateResult` |
+| Quando descansa/evolui? | `roundSimulator.commitRound`/`prepareNextRound`; `development.developPlayer`; controlador `completed` |
+| Quem é dono de um jogador? | `management.currentClubs`/replay de `transfers`, não `origin` isolada |
+| Por que preço não segue overall mostrado? | `management.baseClubs`/`financialCareer`/`marketPlayers` versus projeção de atributos |
+| O que pode ser salvo? | `save` → `classicSave`/`detailedSave`; controlador `save`/`load` |
+| Por que rodada continua em outra aba? | Sessão/timer no hook, composição/mounting em `App` |
+| Como acrescentar um recurso sem inventar o passado? | Contratos/migrações/validação por fixture + seção de invariantes e docs do incremento |
+
+### 17.2 Documentação específica
+
+- [README.md](README.md): acesso, preparação e limites gerais, incluindo seções históricas.
+- [PROGRESSO.md](PROGRESSO.md): execução/testes/publicação por marco, com resultados antigos preservados.
+- [docs/dados-locais.md](docs/dados-locais.md) e [docs/fonte-de-dados.md](docs/fonte-de-dados.md): provisionamento/licença/formato externo.
+- [docs/mvp-local.md](docs/mvp-local.md) e [docs/motor-por-minuto.md](docs/motor-por-minuto.md): clássico e extração compatível.
+- [docs/motor-detalhado.md](docs/motor-detalhado.md), [docs/motor-eventos-setores.md](docs/motor-eventos-setores.md), [docs/atributos-energia-evolucao.md](docs/atributos-energia-evolucao.md): contratos dos incrementos esportivos.
+- [docs/interface-detalhada.md](docs/interface-detalhada.md), [docs/central-rodada-ao-vivo.md](docs/central-rodada-ao-vivo.md), [docs/frontend-retro90s.md](docs/frontend-retro90s.md): fluxo e UI por etapa.
+- [docs/gestao-competicoes-mercado.md](docs/gestao-competicoes-mercado.md): economia/compra/consultas.
+- [docs/escopo.md](docs/escopo.md), [docs/requisitos-discutidos.md](docs/requisitos-discutidos.md): direção e requisitos, não inventário de funções prontas.
+- [docs/avaliacao-legado.md](docs/avaliacao-legado.md): avaliação estática das referências; não um módulo executável desta aplicação.
+- [docs/colaboracao-github.md](docs/colaboracao-github.md), [docs/segundo-computador.md](docs/segundo-computador.md): colaboração/preparação.
+
+### 17.3 Regra de interpretação final
+
+Para outra IA: antes de afirmar que um recurso existe, localizar contrato **e caminho de execução**. Antes de alterar uma regra, localizar os consumidores e o codec. Antes de dizer que foi validado, distinguir teste lido, execução atual e registro histórico. Quando o código e a intenção futura divergirem, descrever os dois separadamente, sem completar a implementação na imaginação.

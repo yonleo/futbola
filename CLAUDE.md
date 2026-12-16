@@ -24,6 +24,10 @@ Desenvolver um jogo leve de gerenciamento de futebol inspirado na experiência c
 - Não avance para a próxima fase sem validar a fase atual com testes e execução do jogo.
 - Registre decisões relevantes e premissas em `docs/escopo.md` ou em um documento técnico específico.
 
+## Referência técnica viva
+
+Leia `GAME_ARCHITECTURE.md` antes de discutir ou alterar sistemas do jogo. A cada melhoria ou implementação que mude arquitetura, contratos, regras, fluxos, interface, persistência ou limites, atualize as seções correspondentes desse arquivo na mesma tarefa. Confira as afirmações contra o código atual, preserve a distinção entre implementado, parcial/provisório e planejado e registre a base/data da revisão e as verificações realmente executadas. Não transforme propostas em funcionalidades existentes nem inclua credenciais ou saves pessoais. Esta é uma obrigação do fluxo de trabalho; não há hook de atualização automática do documento.
+
 ## Arquitetura desejada
 Separar, ao menos conceitualmente, domínio/regras, estado da carreira, importação e persistência de dados, interface e testes. O motor deve ser determinístico quando receber uma semente aleatória, para facilitar reprodução de bugs e testes.
 
