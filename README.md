@@ -8,9 +8,15 @@ O repositório público não inclui ZIP, base gerada com escudos, referências a
 
 Execute `npm run dev` e abra o endereço local do Vite. Esta é a interface principal: abas Clube, Elenco & Tática, Rodada, Campeonatos & Ligas e Mercado, tabelas ordenáveis e painéis retrô próprios. Jogar rodada simula direto; Acompanhar ao vivo permite pausar, avançar minuto e finalizar. O mini-placar e o estado persistem ao consultar outras abas. No motor detalhado, a central reúne placar eletrônico, velocidades 1x/2x/4x/Turbo, campo interativo, troca rápida, estatísticas/fluxo e tabela projetada, com resumo pós-jogo. Consulte `docs/central-rodada-ao-vivo.md`.
 
-Durante uma rodada ativa não é possível alterar escalação nem salvar/carregar/trocar carreira: finalize a rodada antes de exportar. Fechar/recarregar aceitando sair perde o progresso não exportado; não existe salvamento automático. Mercado permite consultar e filtrar os atletas, ainda sem negociações. No clássico não há lesões/cartões/fadiga. Ao ativar o motor detalhado, energia, cartões, suspensões e substituições passam a ser simulados e exibidos de verdade; lesões continuam fora do escopo.
+Durante uma rodada ativa não é possível alterar escalação nem salvar/carregar/trocar carreira: finalize a rodada antes de exportar. Fechar/recarregar aceitando sair perde o progresso não exportado; não existe salvamento automático. Mercado permite consultar e filtrar; Ativar gestão habilita observação e compras com economia simulada provisória e save v3. Durante a rodada/pausa, consulta e observação continuam disponíveis; apenas concluir compras fica bloqueado até fechar a rodada. Consulte `docs/gestao-competicoes-mercado.md`. No clássico não há lesões/cartões/fadiga. Ao ativar o motor detalhado, energia, cartões, suspensões e substituições passam a ser simulados e exibidos de verdade; lesões continuam fora do escopo.
 
 Validação deste redesign: `npm run check` passou com 20 testes e build; smoke do HTML passou; os 6 testes reais de navegador passaram em desenvolvimento e produção, com repetição de produção após ajuste mobile. Permanecem avisos não bloqueantes de comentários do Zod e bundle de aproximadamente 705 kB. Arquitetura, decisões e limites: `docs/frontend-retro90s.md`. Inventário exato: `docs/arquivos-frontend-retro90s.md`.
+
+## Gestão v3 — competições e mercado
+
+Na aba Mercado, **Ativar gestão** pede confirmação e habilita observação e compras, com finanças provisórias identificadas como simulação. O save v3 preserva a origem e o histórico de cada transferência; v1/v2 continuam aceitos. Não há migração automática, vendas, empréstimos ou agentes livres inventados. Em Campeonatos & Ligas há classificação completa/forma, rodadas, líderes e ficha de clube. O seletor está preparado para competições carregadas; a base atual oferece somente uma Liga de teste. Faixas de classificação são ilustrativas, sem acesso/rebaixamento.
+
+Documentação e fórmulas: `docs/gestao-competicoes-mercado.md`. Resultados de validação mais recentes e situação de publicação: `PROGRESSO.md`; as contagens nas seções anteriores são registros históricos.
 
 ## Alternativa mínima sem instalar
 
@@ -30,7 +36,7 @@ O MVP tem 20 clubes, 648 jogadores, escalação 4-3-3, três posturas, 38 rodada
 
 Força atual e atributos foram gerados para teste por regra determinística documentada, sem converter potencial em força atual. O motor inicial considera atributos, adequação posicional, setores, mando e postura; não contém ainda fase, entrosamento, moral, fadiga persistente, lesões, cartões, substituições ou acompanhamento interativo. O xG exibido é cálculo interno provisório, não modelo validado em futebol real.
 
-Mercado, patrocínios, TV/PPV, sócio-torcedor, naming rights, reputação viva completa e avanço para outra temporada permanecem no planejamento. O fim desta versão é o encerramento da primeira temporada, sem implementar acesso/rebaixamento. Não há salvamento automático no navegador nem acesso silencioso ao disco.
+Mercado possui agora um incremento de compras/observação opt-in, ainda sem contratos completos, vendas ou empréstimos. Patrocínios, TV/PPV, sócio-torcedor, naming rights, reputação viva completa e avanço para outra temporada permanecem no planejamento. O fim desta versão é o encerramento da primeira temporada, sem implementar acesso/rebaixamento. Não há salvamento automático no navegador nem acesso silencioso ao disco.
 
 ## Verificação desta entrega
 

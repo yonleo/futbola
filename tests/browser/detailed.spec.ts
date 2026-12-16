@@ -75,12 +75,12 @@ test('detailed: migração explícita, decisões, cinco trocas, pausa entre abas
   expect(result.tactics).toEqual({ mentality: 'ultraAttacking', style: 'counter', formation: '3-5-2' });
   await load(page, result); expect(await download(page)).toEqual(result);
   await page.getByRole('button', { name: 'Campeonatos & Ligas', exact: true }).click();
-  await page.getByRole('button', { name: 'Jogos', exact: true }).click();
+  await page.getByRole('button', { name: 'Tabela de Rodadas', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Notas dos jogadores', exact: true })).toBeVisible();
   await page.getByText('Ver dados do fluxo em tabela', { exact: true }).click();
   await expect(page.locator('.momentum-chart tbody tr')).toHaveCount(match.momentumByMinute.length);
-  await page.getByRole('button', { name: 'Artilharia', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Artilharia', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Artilharia & Líderes', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Artilharia & Líderes', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(errors).toEqual([]);
 });

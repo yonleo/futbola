@@ -4,7 +4,7 @@
 
 O projeto está em https://github.com/yonleo/futbola (público). Identificar-se como Messi ajuda a contextualizar a conversa, mas não comprova conta GitHub nem concede permissão de escrita. Cada colaborador usa suas próprias contas GitHub e Claude; nunca envie senhas, tokens ou códigos de autenticação pelo chat.
 
-A implementação integrada foi incorporada à `main` pelo PR inicial. A branch `feat/motor-detalhado-interface` contém também a correção posterior de exportação de saves com muitas decisões, em revisão separada: https://github.com/yonleo/futbola/pull/2. Os comandos abaixo clonam essa branch com a correção; depois de sua incorporação, pode-se partir da main atualizada. Confira o estado atual do remoto antes de escolher a branch. O Git não transfere o histórico do chat nem a memória do assistente: leia `CLAUDE.md` e `PROGRESSO.md` da branch correta.
+A `main` já contém a integração detalhada, a correção de exportação e a central ao vivo (PRs anteriores incorporados). Os comandos abaixo clonam a main. A gestão v3 está sendo desenvolvida separadamente em `feat/gestao-competicoes-mercado`; confira PROGRESSO.md e o estado real do remoto antes de escolher outra base. O Git não transfere o histórico do chat nem a memória do assistente: leia `CLAUDE.md` e `PROGRESSO.md` da branch correta.
 
 ## O que autorizar no novo computador
 
@@ -20,7 +20,7 @@ A implementação integrada foi incorporada à `main` pelo PR inicial. A branch 
 Em PowerShell, na pasta-pai escolhida e sem uma subpasta `futbola` já existente:
 
 ```powershell
-git clone --branch feat/motor-detalhado-interface https://github.com/yonleo/futbola.git futbola
+git clone https://github.com/yonleo/futbola.git futbola
 ```
 
 ```powershell
@@ -69,13 +69,13 @@ npm run test:standalone
 npm run dev
 ```
 
-Abra o endereço local do Vite. Inicie uma carreira e escolha **Ativar motor detalhado** se quiser usar táticas, substituições e notas. Saves são arquivos manuais separados: o Git não os transfere. v1 continua aceito; v2 não abre no HTML mínimo. Exporte antes de fechar e guarde backups fora do repositório.
+Abra o endereço local do Vite. Inicie uma carreira e escolha **Ativar motor detalhado** se quiser usar táticas, substituições e notas. Saves são arquivos manuais separados: o Git não os transfere. v1 continua aceito; v2/v3 não abrem no HTML mínimo. Na branch de gestão, Ativar gestão habilita compras e observados com economia provisória e save v3, após confirmação. Exporte antes de fechar e guarde backups fora do repositório.
 
 Os testes de navegador usam Edge instalado. Com o servidor ativo, execute `npm run test:browser` em outro terminal; outros sistemas precisam ajustar o navegador do Playwright explicitamente. Não presuma que passou sem executar.
 
 ## Primeiro pedido no novo chat
 
-> Sou Messi, estou no segundo computador e ainda não tenho a pasta do projeto. Quero colaborar em https://github.com/yonleo/futbola. Confira as ferramentas e o remoto, ajude a escolher uma pasta nova e peça acesso antes de agir nela. A integração já está na main; a branch feat/motor-detalhado-interface inclui a correção posterior do save enquanto o PR de correção não for incorporado. Use minha própria conta GitHub; não peça tokens pelo chat. Depois do clone, leia CLAUDE.md, PROGRESSO.md, docs/segundo-computador.md e docs/dados-locais.md. Preserve arquivos locais, explique dependências/dados e valide o jogo antes de começar minha tarefa. Não execute legado, não envie dados privados e não faça merge em main.
+> Sou Messi, estou no segundo computador e ainda não tenho a pasta do projeto. Quero colaborar em https://github.com/yonleo/futbola. Confira as ferramentas e o remoto, ajude a escolher uma pasta nova e peça acesso antes de agir nela. A integração, a correção de save e a central ao vivo já estão na main; confira o estado remoto da branch feat/gestao-competicoes-mercado se a tarefa envolver a gestão v3. Use minha própria conta GitHub; não peça tokens pelo chat. Depois do clone, leia CLAUDE.md, PROGRESSO.md, docs/segundo-computador.md e docs/dados-locais.md. Preserve arquivos locais, explique dependências/dados e valide o jogo antes de começar minha tarefa. Não execute legado, não envie dados privados e não faça merge em main.
 
 ## Rotina de colaboração
 

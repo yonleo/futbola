@@ -64,7 +64,7 @@ test('retrô: ordenação acessível, filtros reais, cabeçalho fixo e 375px', a
   expect(await page.locator('.roster-table th').first().evaluate(element => getComputedStyle(element).position)).toBe('sticky');
   await page.getByRole('button', { name: 'Mercado', exact: true }).click();
   await page.getByLabel('Posição', { exact: true }).selectOption('GK');
-  const positions = await page.locator('.market-table tbody tr td:nth-child(3)').allTextContents();
+  const positions = await page.locator('.market-table tbody tr td:nth-child(2)').allTextContents();
   expect(positions.length).toBeGreaterThan(0);
   expect(positions.every(position => position === 'GOL')).toBe(true);
   await page.setViewportSize({ width: 375, height: 812 });

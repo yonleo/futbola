@@ -80,7 +80,7 @@ test('React: pesquisa, escalação, download/upload determinístico e 38 rodadas
   await play(page, 4);
   expect(await exportCareer(page)).toEqual(expected);
   await page.getByRole('button', { name: 'Campeonatos & Ligas', exact: true }).click();
-  await page.getByRole('button', { name: 'Jogos', exact: true }).click();
+  await page.getByRole('button', { name: 'Tabela de Rodadas', exact: true }).click();
   await expect(page.locator('#games-round')).toHaveValue('3');
   await expect(page.locator('.games-table tbody tr')).toHaveCount(10);
   await expect(page.getByRole('heading', { name: 'Detalhes da partida' })).toBeVisible();
@@ -90,7 +90,7 @@ test('React: pesquisa, escalação, download/upload determinístico e 38 rodadas
   await expect(page.getByText(/^A jogar ·/)).toBeVisible();
   for (let round = 4; round <= 38; round++) await play(page, round + 1);
   await expect(page.getByRole('button', { name: 'Jogar rodada' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Tabela', exact: true }).click();
+  await page.getByRole('button', { name: 'Classificação', exact: true }).click();
   await expect(page.locator('.standings-table tbody tr')).toHaveCount(20);
   const gamesPlayed = await page.locator('.standings-table tbody tr').evaluateAll(rows => rows.map(row => row.children[3].textContent));
   expect(gamesPlayed.every(value => value === '38')).toBe(true);

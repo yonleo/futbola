@@ -1,10 +1,11 @@
+import { currentClubs } from './management';
 import type { Career, MatchResult } from './types';
 import type { DetailedCareer } from './detailedTypes';
 
 // Projeção somente leitura para telas legadas. Nunca serialize como save v1:
 // origem/rodada histórica permanecem no contrato v2 e as estatísticas completas em results.
 export function careerView(career: DetailedCareer): Career {
-  return { ...career.origin, round: career.round, lineup: [...(career.lineup ?? career.origin.lineup)],
+  return { ...career.origin, clubs: currentClubs(career), round: career.round, lineup: [...(career.lineup ?? career.origin.lineup)],
     mentality: career.tactics.mentality === 'ultraDefensive' ? 'defensive' : career.tactics.mentality === 'ultraAttacking' ? 'attacking' : career.tactics.mentality,
     fixtures: career.origin.fixtures.map(fixture => {
       const detailed = career.results[fixture.id];

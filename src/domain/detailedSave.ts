@@ -1,5 +1,6 @@
+import { currentClubs, finalizeTransfer, ratingTotals } from './management';
 import { z } from 'zod';
-import { decodeSave } from './save';
+import { decodeSave } from './classicSave';
 import { hash } from './random';
 import { validateTactics } from './tactics';
 import type { DetailedCareer, DetailedResult } from './detailedTypes';
@@ -15,7 +16,7 @@ const result = z.object({ homeGoals: count, awayGoals: count, homeStats: stat, a
   events: z.array(z.object({ id, minute: z.number().int().min(0).max(97), teamId: id, type: z.enum(['goal','shot','yellow','red','substitution','tactics','corner','foul','tackle','interception','error']), playerId: id.optional(), otherPlayerId: id.optional(), assistId: id.optional(), quality: z.number().min(0).max(1).optional(), onTarget: z.boolean().optional(), tactics: tacticsSchema.optional(), reason: z.enum(['secondYellow','directRed','decision']).optional() })),
   seed: z.number().int().min(0).max(4294967295), momentumByMinute: z.array(z.object({ minute: z.number().int().min(1).max(97), value: z.number().int().min(-100).max(100), eventIds: z.array(id) })).min(93).max(97),
   ratings: z.record(id, rating), mvp: z.object({ playerId: id, rating }).nullable() });
-const schema = z.object({ schemaVersion: z.literal(2), engineVersion: z.literal('detailed-1'), origin: z.unknown(), round: z.number().int().min(1).max(63),
+const schema = z.object({ schemaVersion: z.union([z.literal(2), z.literal(3)]), management: z.object({ startedRound: z.number().int().min(1).max(63), watchlist: z.array(id), transfers: z.array(z.object({ round: z.number().int().min(1).max(63), playerId: id, from: id, to: id, amount: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER) })), ratingTotals: z.record(id, z.object({ sum: z.number().nonnegative(), appearances: z.number().int().nonnegative() })) }).optional(), engineVersion: z.literal('detailed-1'), origin: z.unknown(), round: z.number().int().min(1).max(63),
   results: z.record(id, result), tactics: z.unknown(), lineup: z.array(id).length(11).optional(), restedRound: z.number().int().min(1).max(63).optional(),
   players: z.record(id, z.object({ energy: percent, goals: count, assists: count, yellowCards: count, redCards: count, suspendedGames: count, yellowCycle: z.number().int().min(0).max(2) })) });
 function fail(): never { throw new Error('Save detailed-1 inconsistente.'); }
@@ -57,9 +58,26 @@ export function decodeDetailedSave(text: string): DetailedCareer {
   const career: DetailedCareer = { ...parsed.data, origin, tactics: validateTactics(parsed.data.tactics) };
   const roster = new Map(origin.clubs.flatMap(club => club.players.map(player => [player.id, club.id] as const)));
   if (roster.size !== Object.keys(career.players).length || [...roster.keys()].some(id => !career.players[id])) fail();
+  if ((career.schemaVersion === 3) !== !!career.management) fail();
+  if (career.management) {
+    const m = career.management;
+    if (m.startedRound < origin.round || m.startedRound > career.round || new Set(m.watchlist).size !== m.watchlist.length || m.watchlist.some(id => !roster.has(id))) fail();
+    let replay: DetailedCareer = { ...career, round: m.startedRound, management: { ...m, transfers: [] } };
+    let previousRound = m.startedRound;
+    for (const t of m.transfers) {
+      if (t.round < previousRound || t.round > career.round || t.to !== origin.managedClubId) fail();
+      replay = { ...replay, round: t.round };
+      if (!currentClubs(replay).find(c => c.id === t.from)?.players.some(p => p.id === t.playerId)) fail();
+      replay = finalizeTransfer(replay, t.playerId, t.amount, false);
+      previousRound = t.round;
+    }
+    if (JSON.stringify(ratingTotals(career)) !== JSON.stringify(m.ratingTotals)) fail();
+  }
+  const current = currentClubs(career);
+  const currentRoster = new Map(current.flatMap(club => club.players.map(player => [player.id, club.id] as const)));
   const selected = career.lineup ?? origin.lineup;
-  if (new Set(selected).size !== 11 || selected.some(id => roster.get(id) !== origin.managedClubId)) fail();
-  const ownPlayers = origin.clubs.find(club => club.id === origin.managedClubId)!.players;
+  if (new Set(selected).size !== 11 || selected.some(id => currentRoster.get(id) !== origin.managedClubId)) fail();
+  const ownPlayers = current.find(club => club.id === origin.managedClubId)!.players;
   if (ownPlayers.find(player => player.id === selected[0])?.position !== 'GK' || selected.slice(1).some(id => ownPlayers.find(player => player.id === id)?.position === 'GK')) fail();
   if (career.restedRound !== undefined && career.restedRound > career.round) fail();
   const maximumRound = Math.max(...origin.fixtures.map(fixture => fixture.round));
@@ -71,7 +89,7 @@ export function decodeDetailedSave(text: string): DetailedCareer {
   for (const fixture of expected) {
     const r = career.results[fixture.id];
     if (!r || r.seed !== hash(`${origin.seed}:${fixture.id}`)) fail();
-    validateResult(r, fixture.homeId, fixture.awayId, roster);
+    validateResult(r, fixture.homeId, fixture.awayId, new Map(currentClubs(career, fixture.round).flatMap(club => club.players.map(p => [p.id, club.id] as const))));
     for (const event of r.events) {
       if (event.type === 'goal') { totals.get(event.playerId!)!.goals++; if (event.assistId) totals.get(event.assistId)!.assists++; }
       if (event.type === 'yellow') totals.get(event.playerId!)!.yellowCards++;

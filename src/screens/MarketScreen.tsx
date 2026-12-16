@@ -1,60 +1,260 @@
-import { useState } from 'react';
-import type { Career, Club, Player, Position } from '../domain/types';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type { Career, Club, DetailedCareer, Player, Position } from '../domain/types';
 import { POSITIONS } from '../domain/types';
+import { marketPlayers, transferPreview } from '../domain/management';
+import type { TransferPreview } from '../domain/management';
 import { ClubName } from '../components/ClubName';
 import RetroPanel from '../components/layout/RetroPanel';
 import RetroTable from '../components/layout/RetroTable';
+import '../styles/market.css';
 
-type MarketPlayer = { player: Player; club: Club };
+type MarketRow = {
+  player: Player;
+  club: Club;
+  value: number | null;
+  salary: number | null;
+  status: 'Titular' | 'Reserva';
+  watched: boolean;
+};
+type MarketStatus = '' | 'Titular' | 'Reserva' | 'Livre' | 'Observados';
+type MarketScreenProps = {
+  career: Career;
+  detailed?: DetailedCareer | null;
+  active?: boolean;
+  onActivate: () => void;
+  onWatchlist: (id: string) => void;
+  onTransfer: (id: string, amount: number) => void;
+};
+
 const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
+const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
 const normalize = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLocaleLowerCase('pt-BR');
+const formatMoney = (value: number | null) => value === null ? '—' : money.format(value);
+const ageRanges = [
+  { id: '', label: 'Todas as idades', min: 0, max: Infinity },
+  { id: 'under21', label: 'Até 20 anos', min: 0, max: 20 },
+  { id: '21-25', label: '21 a 25 anos', min: 21, max: 25 },
+  { id: '26-30', label: '26 a 30 anos', min: 26, max: 30 },
+  { id: '31plus', label: '31 anos ou mais', min: 31, max: Infinity },
+];
+const overallRanges = [
+  { id: '', label: 'Todos os níveis', min: 0, max: Infinity },
+  { id: 'under60', label: 'Abaixo de 60', min: 0, max: 60 },
+  { id: '60-69', label: '60 a menos de 70', min: 60, max: 70 },
+  { id: '70-79', label: '70 a menos de 80', min: 70, max: 80 },
+  { id: '80plus', label: '80 ou mais', min: 80, max: Infinity },
+];
 
-export default function MarketScreen({ career }: { career: Career }) {
+function transferBlock(preview: TransferPreview, ownPlayer: boolean, active: boolean, amount: number): string | null {
+  if (ownPlayer) return 'Este atleta já pertence ao seu clube. Não é possível negociá-lo aqui.';
+  if (active) return 'Aguarde o apito final da rodada para finalizar. Filtros, ofertas e observações continuam disponíveis, inclusive na pausa.';
+  if (!preview.playerInterest || !preview.clubInterest) return preview.reason || 'Jogador ou clube sem interesse na transferência.';
+  if (preview.reason) return preview.reason;
+  if (!Number.isSafeInteger(amount) || amount <= 0) return 'Informe uma oferta válida em reais inteiros.';
+  if (amount < preview.askingPrice) return 'A oferta deve cobrir o preço pedido pelo clube.';
+  if (amount > preview.cash) return 'A oferta supera o caixa disponível.';
+  if (preview.wageBill + preview.salary > preview.wageLimit) return 'A contratação ultrapassa o limite da folha salarial.';
+  return null;
+}
+
+export default function MarketScreen({ career, detailed, active = false, onActivate, onWatchlist, onTransfer }: MarketScreenProps) {
   const [search, setSearch] = useState('');
   const [position, setPosition] = useState<Position | ''>('');
+  const [ageRange, setAgeRange] = useState('');
+  const [overallRange, setOverallRange] = useState('');
+  const [status, setStatus] = useState<MarketStatus>('');
   const [clubId, setClubId] = useState('');
+  const [maxValue, setMaxValue] = useState('');
+  const [maxSalary, setMaxSalary] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [offer, setOffer] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const sheetHeading = useRef<HTMLHeadingElement>(null);
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const managed = Boolean(detailed?.management);
+  const managedClubId = detailed?.origin.managedClubId ?? career.managedClubId;
+  const allPlayers: MarketRow[] = managed && detailed ? marketPlayers(detailed) : career.clubs.flatMap(club =>
+    club.players.map(player => ({ club, player, value: null, salary: null,
+      status: player.sourceStarter ? 'Titular' as const : 'Reserva' as const, watched: false })));
   const query = normalize(search.trim());
-  const allPlayers: MarketPlayer[] = career.clubs.flatMap(club => club.players.map(player => ({ club, player })));
-  const rows = allPlayers.filter(({ player, club }) => (!position || player.position === position)
-    && (!clubId || club.id === clubId)
-    && (!query || normalize(player.name).includes(query)));
+  const age = ageRanges.find(range => range.id === ageRange) ?? ageRanges[0];
+  const overall = overallRanges.find(range => range.id === overallRange) ?? overallRanges[0];
+  const rows = allPlayers.filter(row => {
+    const { player, club } = row;
+    return (!position || player.position === position)
+      && (!clubId || club.id === clubId)
+      && (!query || normalize(player.name).includes(query))
+      && player.age >= age.min && player.age <= age.max
+      && player.overall >= overall.min && player.overall < overall.max
+      && (status === '' || (status === 'Observados' ? row.watched : status !== 'Livre' && row.status === status))
+      && (!managed || maxValue === '' || (row.value !== null && row.value <= Number(maxValue)))
+      && (!managed || maxSalary === '' || (row.salary !== null && row.salary <= Number(maxSalary)));
+  });
   const clubs = [...career.clubs].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  const selected = allPlayers.find(row => row.player.id === selectedId);
+  const preview = managed && detailed && selected ? transferPreview(detailed, selected.player.id) : null;
+  const ownPlayer = selected?.club.id === managedClubId;
+  const blocked = preview ? transferBlock(preview, ownPlayer, active, Number(offer)) : null;
+
+  useEffect(() => {
+    if (selectedId) sheetHeading.current?.focus();
+  }, [selectedId]);
+
+  function openPlayer(row: MarketRow, button: HTMLButtonElement) {
+    opener.current = button;
+    setSelectedId(row.player.id);
+    setOffer(managed && detailed ? String(transferPreview(detailed, row.player.id).askingPrice) : '');
+    setError(null);
+  }
+
+  function closePlayer() {
+    setSelectedId(null);
+    setError(null);
+    opener.current?.focus();
+  }
+
+  function observe(id: string) {
+    setError(null);
+    try { onWatchlist(id); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Não foi possível atualizar as observações.'); }
+  }
+
+  function finalize(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    if (!detailed || !managed || !selected) return;
+    const amount = Number(offer);
+    const currentPreview = transferPreview(detailed, selected.player.id);
+    const reason = transferBlock(currentPreview, selected.club.id === managedClubId, active, amount);
+    if (reason) { setError(reason); return; }
+    if (!window.confirm(`Finalizar a contratação de ${selected.player.name} por ${money.format(amount)}?\nSalário simulado: ${money.format(currentPreview.salary)}.\nA operação altera o elenco e as finanças da carreira.`)) return;
+    try { onTransfer(selected.player.id, amount); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Não foi possível finalizar a transferência.'); }
+  }
+
   return <RetroPanel title="Mercado" className="market-screen">
-    <p className="muted">Consulta aos jogadores da liga. Negociações ainda não implementadas.</p>
-    <div className="market-filters">
-      <div className="filter-field"><label htmlFor="market-search">Pesquisar jogador</label>
-        <input id="market-search" type="search" value={search} onChange={event => setSearch(event.target.value)} autoComplete="off" />
+    <div className="market-notice">
+      <p><strong>Economia simulada provisória.</strong> A fonte não informa valores de mercado, salários ou agentes livres. As finanças da gestão são simulações, não dados reais.</p>
+      {!managed && <button type="button" onClick={onActivate}>Ativar gestão</button>}
+    </div>
+    {!managed && <p className="market-help">Modo consulta: valores e salários indisponíveis. Titular e reserva seguem a indicação da fonte. Ative a gestão para observar e negociar.</p>}
+    <div className="market-quick-filters">
+      <div className="market-field market-search-field"><label htmlFor="market-search">Pesquisar jogador</label>
+        <input id="market-search" type="search" value={search} onChange={event => setSearch(event.target.value)} autoComplete="off" placeholder="Pesquisar jogador" />
       </div>
-      <div className="filter-field"><label htmlFor="market-position">Posição</label>
+      <div className="market-field"><label htmlFor="market-position">Posição</label>
         <select id="market-position" value={position} onChange={event => setPosition(event.target.value as Position | '')}>
           <option value="">Todas as posições</option>
           {(Object.keys(POSITIONS) as Position[]).map(value => <option value={value} key={value}>{POSITIONS[value]}</option>)}
         </select>
       </div>
-      <div className="filter-field"><label htmlFor="market-club">Clube</label>
-        <select id="market-club" value={clubId} onChange={event => setClubId(event.target.value)}>
-          <option value="">Todos os clubes</option>
-          {clubs.map(club => <option key={club.id} value={club.id}>{club.name}</option>)}
+      <div className="market-field"><label htmlFor="market-age">Idade</label>
+        <select id="market-age" value={ageRange} onChange={event => setAgeRange(event.target.value)}>
+          {ageRanges.map(range => <option key={range.id} value={range.id}>{range.label}</option>)}
+        </select>
+      </div>
+      <div className="market-field"><label htmlFor="market-overall">Overall simulado</label>
+        <select id="market-overall" value={overallRange} onChange={event => setOverallRange(event.target.value)}>
+          {overallRanges.map(range => <option key={range.id} value={range.id}>{range.label}</option>)}
+        </select>
+      </div>
+      <div className="market-field"><label htmlFor="market-status">Status</label>
+        <select id="market-status" value={status} onChange={event => setStatus(event.target.value as MarketStatus)}>
+          <option value="">Todos</option><option>Titular</option><option>Reserva</option><option>Livre</option><option>Observados</option>
         </select>
       </div>
     </div>
-    <p className="filter-count" role="status">{rows.length} de {allPlayers.length} jogadores</p>
-    <RetroTable<MarketPlayer>
-      caption="Jogadores da liga. Força simulada gerada para teste; potencial informado pela fonte."
-      className="market-table"
-      rows={rows}
-      rowKey={row => row.player.id}
-      defaultSort={{ key: 'name', direction: 'asc' }}
-      columns={[
-        { key: 'name', label: 'Nome', value: row => row.player.name },
-        { key: 'club', label: 'Clube', value: row => row.club.name, render: row => <ClubName club={row.club} /> },
-        { key: 'position', label: 'Posição', value: row => POSITIONS[row.player.position] },
-        { key: 'age', label: 'Idade', numeric: true, value: row => row.player.age },
-        { key: 'overall', label: 'Força simulada', numeric: true, value: row => row.player.overall, render: row => <span title="Atributo gerado para a simulação deste MVP; não representa uma avaliação real.">{number.format(row.player.overall)}</span> },
-        { key: 'potential', label: 'Potencial (fonte)', numeric: true, value: row => row.player.potential, render: row => <span title="Potencial informado no banco Brasfoot Next 2027; não é a força atual do jogador.">{number.format(row.player.potential)}</span> },
-      ]}
-    />
-    {!rows.length && <p className="muted">Nenhum jogador encontrado. Altere a pesquisa ou os filtros.</p>}
-    <p className="table-help">Força e atributos gerados para teste, não uma avaliação real. Potencial da fonte não equivale à força atual.</p>
+    <details className="market-advanced">
+      <summary>Mais filtros</summary>
+      <div className="market-advanced-fields">
+        <div className="market-field"><label htmlFor="market-club">Clube</label>
+          <select id="market-club" value={clubId} onChange={event => setClubId(event.target.value)}>
+            <option value="">Todos os clubes</option>
+            {clubs.map(club => <option key={club.id} value={club.id}>{club.name}</option>)}
+          </select>
+        </div>
+        <div className="market-field"><label htmlFor="market-max-value">Valor máximo (R$)</label>
+          <input id="market-max-value" type="number" min="0" step="1" disabled={!managed} value={maxValue} onChange={event => setMaxValue(event.target.value)} placeholder={managed ? 'Sem limite' : 'Indisponível na consulta'} />
+        </div>
+        <div className="market-field"><label htmlFor="market-max-salary">Salário máximo (R$)</label>
+          <input id="market-max-salary" type="number" min="0" step="1" disabled={!managed} value={maxSalary} onChange={event => setMaxSalary(event.target.value)} placeholder={managed ? 'Sem limite' : 'Indisponível na consulta'} />
+        </div>
+      </div>
+    </details>
+    <div className="market-results-bar">
+      <p className="filter-count">{rows.length} de {allPlayers.length} jogadores</p>
+      <button type="button" onClick={() => { setSearch(''); setPosition(''); setAgeRange(''); setOverallRange(''); setStatus(''); setClubId(''); setMaxValue(''); setMaxSalary(''); }}>Limpar filtros</button>
+    </div>
+    <div className={`market-workspace${selected ? ' market-has-sheet' : ''}`}>
+      <div className="market-results">
+        <RetroTable<MarketRow>
+          caption="Jogadores da liga. Ordene pelos cabeçalhos e abra a ficha pelo nome. Overall e economia simulados."
+          className="market-table"
+          rows={rows}
+          rowKey={row => row.player.id}
+          rowClass={row => row.player.id === selectedId ? 'market-selected-row' : ''}
+          defaultSort={{ key: 'name', direction: 'asc' }}
+          columns={[
+            { key: 'name', label: 'Nome', value: row => row.player.name, render: row => <button type="button" className="market-player-name" onClick={event => openPlayer(row, event.currentTarget)} aria-controls="market-player-sheet" aria-expanded={selectedId === row.player.id}>{row.player.name}</button> },
+            { key: 'position', label: 'Posição', value: row => POSITIONS[row.player.position] },
+            { key: 'age', label: 'Idade', numeric: true, value: row => row.player.age },
+            { key: 'club', label: 'Clube', value: row => row.club.name, render: row => <ClubName club={row.club} /> },
+            { key: 'overall', label: 'Overall', numeric: true, value: row => row.player.overall, render: row => <span title="Força gerada para a simulação, não uma avaliação real.">{number.format(row.player.overall)}</span> },
+            { key: 'value', label: 'Valor', numeric: true, value: row => row.value ?? -1, render: row => formatMoney(row.value) },
+            { key: 'salary', label: 'Salário', numeric: true, value: row => row.salary ?? -1, render: row => formatMoney(row.salary) },
+            { key: 'status', label: 'Status', value: row => row.status },
+            { key: 'watched', label: 'Observação', value: row => row.watched ? 1 : 0, render: row => managed ? <button type="button" className="market-watch" aria-pressed={row.watched} aria-label={`${row.watched ? 'Deixar de observar' : 'Observar'} ${row.player.name}`} onClick={() => observe(row.player.id)}>{row.watched ? 'Observado' : 'Observar'}</button> : '—' },
+          ]}
+        />
+        {!rows.length && <p className="market-empty">{status === 'Livre'
+          ? 'Não há agentes livres nesta base. Nenhum jogador sem clube foi inventado.'
+          : status === 'Observados' && !managed
+            ? 'Ative a gestão para manter uma lista de jogadores observados.'
+            : status === 'Observados'
+              ? 'Nenhum observado corresponde aos filtros. Observe jogadores na tabela ou ajuste a pesquisa.'
+              : 'Nenhum jogador encontrado. Altere a pesquisa ou os filtros.'}</p>}
+      </div>
+      {selected && <aside id="market-player-sheet" className="market-sheet" aria-labelledby="market-player-title" onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); closePlayer(); } }}>
+        <div className="market-sheet-heading">
+          <h3 id="market-player-title" ref={sheetHeading} tabIndex={-1}>{selected.player.name}</h3>
+          <button type="button" onClick={closePlayer} aria-label="Fechar ficha do jogador">Fechar</button>
+        </div>
+        <div className="market-sheet-body">
+          <p className="market-player-club"><ClubName club={selected.club} /></p>
+          <dl className="market-facts">
+            <dt>Posição</dt><dd>{POSITIONS[selected.player.position]}</dd>
+            <dt>Idade</dt><dd>{selected.player.age} anos</dd>
+            <dt>Overall simulado</dt><dd>{number.format(selected.player.overall)}</dd>
+            <dt>Potencial da fonte</dt><dd>{number.format(selected.player.potential)}</dd>
+            <dt>Status</dt><dd>{selected.status}</dd>
+            <dt>Valor simulado</dt><dd>{formatMoney(selected.value)}</dd>
+            <dt>Salário simulado</dt><dd>{formatMoney(selected.salary)}</dd>
+          </dl>
+          {managed && <button type="button" className="market-sheet-watch" aria-pressed={selected.watched} onClick={() => observe(selected.player.id)} aria-label={`${selected.watched ? 'Deixar de observar' : 'Observar'} ${selected.player.name}`}>{selected.watched ? 'Deixar de observar' : 'Observar jogador'}</button>}
+          {ownPlayer && <p className="market-help">Atleta do seu clube. Não é possível negociá-lo aqui.</p>}
+          {preview && <>
+            <h4>Condições da transferência</h4>
+            <dl className="market-facts">
+              <dt>Interesse do jogador</dt><dd>{preview.playerInterest ? 'Sim' : 'Não'}</dd>
+              <dt>Interesse do clube</dt><dd>{preview.clubInterest ? 'Sim' : 'Não'}</dd>
+              <dt>Preço pedido</dt><dd>{money.format(preview.askingPrice)}</dd>
+              <dt>Seu caixa</dt><dd>{money.format(preview.cash)}</dd>
+              <dt>Folha atual</dt><dd>{money.format(preview.wageBill)}</dd>
+              <dt>Limite da folha</dt><dd>{money.format(preview.wageLimit)}</dd>
+              <dt>Salário proposto</dt><dd>{money.format(preview.salary)}</dd>
+            </dl>
+            {!ownPlayer && <form className="market-offer" onSubmit={finalize}>
+              <label htmlFor="market-offer">Oferta de compra (R$)</label>
+              <input id="market-offer" type="number" min={Math.max(1, Math.ceil(preview.askingPrice))} max={Math.floor(preview.cash)} step="1" required value={offer} onChange={event => { setOffer(event.target.value); setError(null); }} aria-describedby="market-transfer-note" />
+              <p id="market-transfer-note" className="market-help">{blocked || 'A contratação será confirmada antes de alterar a carreira.'}</p>
+              <button type="submit" className="market-finalize" disabled={Boolean(blocked)} aria-describedby="market-transfer-note">Finalizar contratação</button>
+            </form>}
+          </>}
+          {!managed && <p className="market-help">Finanças e interesses indisponíveis. Use Ativar gestão para habilitar a negociação.</p>}
+        </div>
+      </aside>}
+    </div>
+    {error && <p className="market-error" role="alert">{error}</p>}
+    <p className="market-help market-footnote">Overall e atributos gerados para teste, não uma avaliação real. O potencial da fonte não equivale à força atual.</p>
   </RetroPanel>;
 }

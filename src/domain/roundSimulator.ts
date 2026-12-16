@@ -1,3 +1,4 @@
+import { currentClubs, ratingTotals, simulationFingerprint } from './management';
 import { autoLineup, standings } from './game';
 import { hash } from './random';
 import { DEFAULT_TACTICS } from './tactics';
@@ -22,9 +23,9 @@ export function startRound(career: DetailedCareer): DetailedRound {
   if (fixtures.some(fixture => fixture.result || career.results[fixture.id])) throw new Error('Rodada já processada.');
   const energy = Object.fromEntries(Object.entries(career.players).map(([id, record]) => [id, record.energy]));
   return { stateVersion: 2, engineVersion: 'detailed-1', round: career.round, minute: 0, status: 'playing', managedClubId: career.origin.managedClubId,
-    careerFingerprint: JSON.stringify(career), matches: fixtures.map(fixture => {
-      const home = eligibleClub(career.origin.clubs.find(club => club.id === fixture.homeId)!, career);
-      const away = eligibleClub(career.origin.clubs.find(club => club.id === fixture.awayId)!, career);
+    careerFingerprint: simulationFingerprint(career), matches: fixtures.map(fixture => {
+      const home = eligibleClub(currentClubs(career).find(club => club.id === fixture.homeId)!, career);
+      const away = eligibleClub(currentClubs(career).find(club => club.id === fixture.awayId)!, career);
       const ownHome = home.id === career.origin.managedClubId, ownAway = away.id === career.origin.managedClubId;
       const originalLineup = career.lineup ?? career.origin.lineup;
       const ownLineup = (club: Club) => originalLineup.every(id => club.players.some(player => player.id === id)) ? [...originalLineup] : autoLineup(club);
@@ -63,7 +64,7 @@ export function finishRound(round: DetailedRound): DetailedRound {
   return round;
 }
 export function commitRound(career: DetailedCareer, round: DetailedRound): DetailedCareer {
-  if (round.status !== 'finished' || career.round !== round.round || round.careerFingerprint !== JSON.stringify(career)) throw new Error('Rodada incompleta, carreira alterada ou fechamento repetido.');
+  if (round.status !== 'finished' || career.round !== round.round || round.careerFingerprint !== simulationFingerprint(career)) throw new Error('Rodada incompleta, carreira alterada ou fechamento repetido.');
   const expected = career.origin.fixtures.filter(fixture => fixture.round === career.round);
   if (expected.length !== round.matches.length || new Set(round.matches.map(match => match.fixtureId)).size !== expected.length) throw new Error('Partidas da rodada inconsistentes.');
   const next = structuredClone(career);
@@ -72,7 +73,7 @@ export function commitRound(career: DetailedCareer, round: DetailedRound): Detai
     if (!match || match.status !== 'finished' || match.home.id !== fixture.homeId || match.away.id !== fixture.awayId || match.result.seed !== hash(`${career.origin.seed}:${fixture.id}`) || next.results[fixture.id]) throw new Error('Partida inconsistente ou já registrada.');
     next.results[fixture.id] = structuredClone(match.result);
     for (const team of [match.home, match.away]) {
-      for (const clubPlayer of career.origin.clubs.find(club => club.id === team.id)!.players) {
+      for (const clubPlayer of currentClubs(career).find(club => club.id === team.id)!.players) {
         const record = next.players[clubPlayer.id];
         // Suspensão cumprida apenas se o clube disputou esta rodada.
         if (record.suspendedGames > 0) record.suspendedGames--;
@@ -90,6 +91,7 @@ export function commitRound(career: DetailedCareer, round: DetailedRound): Detai
   }
   // Recuperação entre rodadas não acontece aqui: o fechamento preserva o cansaço real.
   // Descanso é uma decisão explícita de calendário, para não recuperar duas vezes.
+  if (next.management) next.management.ratingTotals = ratingTotals(next);
   next.round++;
   return next;
 }

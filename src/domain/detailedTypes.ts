@@ -103,7 +103,8 @@ export interface PlayerCareerRecord {
 // Migração explícita: origin preserva integralmente o estado mvp-1 no ponto da migração.
 // Resultados novos não são convertidos em gols/chutes fictícios do formato antigo.
 export interface DetailedCareer {
-  schemaVersion: 2;
+  schemaVersion: 2 | 3;
+  management?: import('./management').Management;
   engineVersion: 'detailed-1';
   origin: Career;
   round: number;

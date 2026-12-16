@@ -1,8 +1,8 @@
 import { useEffect, useReducer, useRef, useState, type ChangeEvent } from 'react';
 import { advanceRound, createCareer, validateLineup } from '../domain/game';
 import { startRoundSession, advanceRoundMinute, finishRoundSession, commitRoundSession, type RoundSession } from '../domain/round';
-import { decodeSave, encodeSave } from '../domain/save';
-import { decodeDetailedSave, encodeDetailedSave } from '../domain/detailedSave';
+import { decodeCareerSave, encodeCareerSave } from '../domain/save';
+import { upgradeManagement, toggleWatchlist, finalizeTransfer } from '../domain/management';
 import { migrateCareer, prepareNextRound, startRound, pauseRound, resumeRound, stepMinute, finishRound, commitRound, decideRound } from '../domain/roundSimulator';
 import { careerView } from '../domain/careerView';
 import type { DetailedCareer, DetailedRound, MatchCommand } from '../domain/detailedTypes';
@@ -12,13 +12,13 @@ import type { View } from '../components/layout/NavBar';
 
 interface State { career: Career | null; detailed: DetailedCareer | null; session: RoundSession | null; detailedSession: DetailedRound | null; lastRound: DetailedRound | null; speed: '1' | '2' | '4' | 'turbo'; paused: boolean; dirty: boolean; busy: boolean; status: string; error: string }
 type Action = { type: 'replace'; career: Career | DetailedCareer; imported: boolean } | { type: 'change'; career: Career } |
-  { type: 'speed'; speed: State['speed'] } | { type: 'tactics'; tactics: Tactics } | { type: 'decision'; command: MatchCommand } |
+  { type: 'watch'; id: string } | { type: 'transfer'; id: string; amount: number } | { type: 'management' } | { type: 'speed'; speed: State['speed'] } | { type: 'tactics'; tactics: Tactics } | { type: 'decision'; command: MatchCommand } |
   { type: 'new' | 'migrate' | 'quick' | 'startLive' | 'tick' | 'step' | 'pause' | 'resume' | 'finish' | 'saved' } |
   { type: 'busy'; value: boolean } | { type: 'error'; error: unknown };
 const initial: State = { career: null, detailed: null, session: null, detailedSession: null, lastRound: null, speed: '1', paused: true, dirty: false, busy: false, status: '', error: '' };
 const active = (state: State) => !!(state.session || state.detailedSession);
 function completed(state: State, source: Career | DetailedCareer, lastRound: DetailedRound | null = null): State {
-  const detailed = source.schemaVersion === 2 ? prepareNextRound(source) : null;
+  const detailed = source.schemaVersion !== 1 ? prepareNextRound(source) : null;
   const career = detailed ? careerView(detailed) : source as Career;
   const round = career.round - 1;
   const own = career.fixtures.find(f => f.round === round && [f.homeId, f.awayId].includes(career.managedClubId));
@@ -31,7 +31,7 @@ function reducer(state: State, action: Action): State {
     switch (action.type) {
       case 'replace': {
         if (active(state)) return state;
-        const detailed = action.career.schemaVersion === 2 ? action.career : null;
+        const detailed = action.career.schemaVersion !== 1 ? action.career : null;
         return { ...initial, detailed, career: detailed ? careerView(detailed) : action.career as Career, dirty: !action.imported, status: action.imported ? 'Carreira carregada.' : 'Carreira iniciada. Salve um arquivo para guardar seu progresso.' };
       }
       case 'new': return active(state) || state.busy ? state : initial;
@@ -44,6 +44,21 @@ function reducer(state: State, action: Action): State {
         if (active(state) || state.busy) return state;
         const detailed = state.detailed ? { ...state.detailed, lineup: [...action.career.lineup] } : null;
         return { ...state, detailed, career: detailed ? careerView(detailed) : action.career, dirty: true, error: '', status: '' };
+      }
+      case 'management': {
+        if (!state.career || active(state) || state.busy) return state;
+        const detailed = upgradeManagement(state.detailed ?? prepareNextRound(migrateCareer(state.career)));
+        return { ...state, detailed, career: careerView(detailed), dirty: true, error: '', status: 'Gestão ativada. Os próximos arquivos usam save v3.' };
+      }
+      case 'watch': {
+        if (!state.detailed || state.busy) return state;
+        const detailed = toggleWatchlist(state.detailed, action.id);
+        return { ...state, detailed, dirty: true, error: '', status: 'Lista de observação atualizada.' };
+      }
+      case 'transfer': {
+        if (!state.detailed || state.busy) return state;
+        const detailed = finalizeTransfer(state.detailed, action.id, action.amount, active(state));
+        return { ...state, detailed, career: careerView(detailed), dirty: true, error: '', status: 'Transferência concluída. Jogador disponível no elenco.' };
       }
       case 'speed': return { ...state, speed: action.speed };
       case 'tactics': {
@@ -138,7 +153,7 @@ export function useCareerController(dataset: Dataset) {
   function save() {
     if (!state.career || state.busy || isActive) return;
     try {
-      const blob = new Blob([state.detailed ? encodeDetailedSave(state.detailed) : encodeSave(state.career)], { type: 'application/json' });
+      const blob = new Blob([encodeCareerSave(state.detailed ?? state.career)], { type: 'application/json' });
       const limit = state.detailed ? 32 : 8;
       if (blob.size > limit * 1024 * 1024) throw new Error(`O arquivo excede o limite de ${limit} MB.`);
       const url = URL.createObjectURL(blob);
@@ -156,8 +171,7 @@ export function useCareerController(dataset: Dataset) {
     dispatch({ type: 'busy', value: true });
     try {
       const text = await file.text();
-      const version: unknown = JSON.parse(text);
-      const career = version && typeof version === 'object' && 'schemaVersion' in version && version.schemaVersion === 2 ? decodeDetailedSave(text) : decodeSave(text);
+      const career = decodeCareerSave(text);
       const latest = current.current;
       if (active(latest)) return;
       if (latest.career && !window.confirm(latest.dirty ? 'Substituir a carreira pelo arquivo? Há progresso não exportado.' : 'Substituir a carreira atual pelo arquivo?')) return;
@@ -170,6 +184,9 @@ export function useCareerController(dataset: Dataset) {
   return { ...state, active: isActive, view, setView, gamesRound, setGamesRound, headingRef, fileInput, club,
     lineupError: state.career && club ? validateLineup(club, state.career.lineup) || suspensionError : null,
     start, migrate, newCareer, save, load,
+    activateManagement: () => { if (!isActive && !state.busy && window.confirm('Ativar gestão com economia simulada provisória e motor detalhado? Os próximos saves serão v3, sem conversão de volta. Exporte um backup antes, se desejar.')) dispatch({ type: 'management' }); },
+    watchPlayer: (id: string) => dispatch({ type: 'watch', id }),
+    transferPlayer: (id: string, amount: number) => dispatch({ type: 'transfer', id, amount }),
     changeCareer: (career: Career) => dispatch({ type: 'change', career }),
     changeTactics: (tactics: Tactics) => dispatch({ type: 'tactics', tactics }),
     decision: (command: MatchCommand) => dispatch({ type: 'decision', command }),
