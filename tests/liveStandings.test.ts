@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import data from '../src/data/brazil-mvp.json';
+import { createCareer, standings } from '../src/domain/game';
+import { migrateCareer, startRound, finishRound, commitRound } from '../src/domain/roundSimulator';
+import { careerView } from '../src/domain/careerView';
+import { liveStandings } from '../src/domain/liveStandings';
+import type { Dataset } from '../src/domain/types';
+test('tabela ao vivo projeta jogos e variação sem mutar ou gravar placares na carreira', () => {
+  const career = createCareer(data as Dataset, data.clubs[0].id, 12);
+  const round = startRound(migrateCareer(career));
+  const before = JSON.stringify(career);
+  round.matches[0].state.result.homeGoals = 3;
+  const table = liveStandings(career, round);
+  assert.equal(table.find(row => row.clubId === round.matches[0].state.home.id)!.points, 3);
+  assert(table.every(row => row.played === 1));
+  const previous = standings(career);
+  assert(table.every(row => row.movement === previous.findIndex(old => old.clubId === row.clubId) - row.rank + 1));
+  assert.equal(JSON.stringify(career), before);
+  assert(career.fixtures.every(fixture => fixture.result === null));
+});
+test('tabela ao vivo concluída coincide com fechamento sem duplicar rodada', () => {
+  const detailed = migrateCareer(createCareer(data as Dataset, data.clubs[0].id, 12));
+  const closed = finishRound(startRound(detailed));
+  const before = liveStandings(careerView(detailed), closed);
+  const career = careerView(commitRound(detailed, closed));
+  const after = liveStandings(career, closed);
+  assert.deepEqual(before.map(({rank,previousRank,movement,...row}) => row), standings(career));
+  assert.deepEqual(after.map(({rank,previousRank,movement,...row}) => row), standings(career));
+});
