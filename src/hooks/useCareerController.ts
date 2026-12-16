@@ -10,20 +10,20 @@ import type { Tactics } from '../domain/tactics';
 import type { Career, Dataset } from '../domain/types';
 import type { View } from '../components/layout/NavBar';
 
-interface State { career: Career | null; detailed: DetailedCareer | null; session: RoundSession | null; detailedSession: DetailedRound | null; paused: boolean; dirty: boolean; busy: boolean; status: string; error: string }
+interface State { career: Career | null; detailed: DetailedCareer | null; session: RoundSession | null; detailedSession: DetailedRound | null; lastRound: DetailedRound | null; speed: '1' | '2' | '4' | 'turbo'; paused: boolean; dirty: boolean; busy: boolean; status: string; error: string }
 type Action = { type: 'replace'; career: Career | DetailedCareer; imported: boolean } | { type: 'change'; career: Career } |
-  { type: 'tactics'; tactics: Tactics } | { type: 'decision'; command: MatchCommand } |
+  { type: 'speed'; speed: State['speed'] } | { type: 'tactics'; tactics: Tactics } | { type: 'decision'; command: MatchCommand } |
   { type: 'new' | 'migrate' | 'quick' | 'startLive' | 'tick' | 'step' | 'pause' | 'resume' | 'finish' | 'saved' } |
   { type: 'busy'; value: boolean } | { type: 'error'; error: unknown };
-const initial: State = { career: null, detailed: null, session: null, detailedSession: null, paused: true, dirty: false, busy: false, status: '', error: '' };
+const initial: State = { career: null, detailed: null, session: null, detailedSession: null, lastRound: null, speed: '1', paused: true, dirty: false, busy: false, status: '', error: '' };
 const active = (state: State) => !!(state.session || state.detailedSession);
-function completed(state: State, source: Career | DetailedCareer): State {
+function completed(state: State, source: Career | DetailedCareer, lastRound: DetailedRound | null = null): State {
   const detailed = source.schemaVersion === 2 ? prepareNextRound(source) : null;
   const career = detailed ? careerView(detailed) : source as Career;
   const round = career.round - 1;
   const own = career.fixtures.find(f => f.round === round && [f.homeId, f.awayId].includes(career.managedClubId));
   const name = (id: string) => career.clubs.find(club => club.id === id)!.name;
-  return { ...state, career, detailed, session: null, detailedSession: null, paused: true, dirty: true, error: '',
+  return { ...state, career, detailed, session: null, detailedSession: null, lastRound, paused: true, dirty: true, error: '',
     status: own?.result ? `Rodada ${round}: ${name(own.homeId)} ${own.result.homeGoals} × ${own.result.awayGoals} ${name(own.awayId)}.` : `Rodada ${round} concluída. Seu clube folgou.` };
 }
 function reducer(state: State, action: Action): State {
@@ -45,6 +45,7 @@ function reducer(state: State, action: Action): State {
         const detailed = state.detailed ? { ...state.detailed, lineup: [...action.career.lineup] } : null;
         return { ...state, detailed, career: detailed ? careerView(detailed) : action.career, dirty: true, error: '', status: '' };
       }
+      case 'speed': return { ...state, speed: action.speed };
       case 'tactics': {
         if (!state.detailed || active(state) || state.busy) return state;
         const detailed = { ...state.detailed, tactics: action.tactics };
@@ -54,7 +55,7 @@ function reducer(state: State, action: Action): State {
         if (!state.detailedSession || !state.career) return state;
         const match = state.detailedSession.matches.find(item => [item.state.home.id, item.state.away.id].includes(state.career!.managedClubId));
         if (!match) return state;
-        return { ...state, detailedSession: decideRound(state.detailedSession, { fixtureId: match.fixtureId, command: action.command }), dirty: true, error: '', status: 'Decisão aplicada à partida.' };
+        return { ...state, paused: true, detailedSession: pauseRound(decideRound(state.detailedSession, { fixtureId: match.fixtureId, command: action.command })), dirty: true, error: '', status: 'Decisão aplicada à partida. Rodada pausada para revisar.' };
       }
       case 'busy': return { ...state, busy: action.value };
       case 'error': throw action.error;
@@ -63,14 +64,15 @@ function reducer(state: State, action: Action): State {
         if (!state.career || active(state) || state.busy) return state;
         if (!state.detailed) return completed(state, advanceRound(state.career));
         const detailed = prepareNextRound(state.detailed);
-        return completed(state, commitRound(detailed, finishRound(startRound(detailed))));
+        const finished = finishRound(startRound(detailed));
+        return completed(state, commitRound(detailed, finished), finished);
       }
       case 'startLive': {
         if (!state.career || active(state) || state.busy) return state;
         const detailed = state.detailed ? prepareNextRound(state.detailed) : null;
         return { ...state, detailed, career: detailed ? careerView(detailed) : state.career,
           session: detailed ? null : startRoundSession(state.career), detailedSession: detailed ? startRound(detailed) : null,
-          paused: false, dirty: true, status: 'Rodada ao vivo iniciada. Você pode consultar as outras abas.', error: '' };
+          lastRound: null, paused: false, dirty: true, status: 'Rodada ao vivo iniciada. Você pode consultar as outras abas.', error: '' };
       }
       case 'pause': return { ...state, paused: true, detailedSession: state.detailedSession ? pauseRound(state.detailedSession) : null };
       case 'resume': return { ...state, paused: false, detailedSession: state.detailedSession ? resumeRound(state.detailedSession) : null };
@@ -81,14 +83,14 @@ function reducer(state: State, action: Action): State {
         if (!state.career) return state;
         if (state.detailed && state.detailedSession) {
           const session = stepMinute(resumeRound(state.detailedSession));
-          return session.status === 'finished' ? completed(state, commitRound(state.detailed, session)) : { ...state, detailedSession: state.paused ? pauseRound(session) : session };
+          return session.status === 'finished' ? completed(state, commitRound(state.detailed, session), session) : { ...state, detailedSession: state.paused ? pauseRound(session) : session };
         }
         if (!state.session) return state;
         const session = advanceRoundMinute(state.session);
         return session.minute === 90 ? completed(state, commitRoundSession(state.career, session)) : { ...state, session };
       }
       case 'finish': {
-        if (state.detailed && state.detailedSession) return completed(state, commitRound(state.detailed, finishRound(state.detailedSession)));
+        if (state.detailed && state.detailedSession) { const finished = finishRound(state.detailedSession); return completed(state, commitRound(state.detailed, finished), finished); }
         return !state.career || !state.session ? state : completed(state, commitRoundSession(state.career, finishRoundSession(state.session)));
       }
     }
@@ -112,9 +114,9 @@ export function useCareerController(dataset: Dataset) {
   }, [state.dirty, isActive]);
   useEffect(() => {
     if (!isActive || state.paused) return;
-    const timer = window.setInterval(() => dispatch({ type: 'tick' }), 650);
+    const timer = window.setInterval(() => dispatch({ type: 'tick' }), state.speed === 'turbo' ? 16 : 650 / Number(state.speed));
     return () => window.clearInterval(timer);
-  }, [isActive, state.paused]);
+  }, [isActive, state.paused, state.speed]);
   useEffect(() => { if (state.career) setGamesRound(Math.max(1, state.career.round - 1)); }, [state.career?.round]);
   const focusHeading = () => requestAnimationFrame(() => headingRef.current?.focus());
   const fail = (error: unknown) => dispatch({ type: 'error', error });
@@ -174,6 +176,7 @@ export function useCareerController(dataset: Dataset) {
     quickRound: () => dispatch({ type: 'quick' }),
     startLive: () => { dispatch({ type: 'startLive' }); setView('round'); },
     pause: () => dispatch({ type: 'pause' }), resume: () => dispatch({ type: 'resume' }),
+    setSpeed: (speed: State['speed']) => dispatch({ type: 'speed', speed }),
     step: () => dispatch({ type: 'step' }), finishLive: () => dispatch({ type: 'finish' }),
   };
 }

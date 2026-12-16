@@ -11,8 +11,8 @@ O controlador guarda a carreira real e a sessão fora das telas. `careerView.ts`
 - Elenco & Tática oferece cinco mentalidades, sete estilos e cinco formações no detalhado; mostra energia e jogos de suspensão reais. Suspensos não podem ser selecionados. Autoescalar exclui suspensos; a regra automática mantém a ordem-base 4-3-3, portanto revise a adequação às funções ao escolher outra formação.
 - Jogar rodada e Acompanhar ao vivo compartilham seed e transições. Sem decisões diferentes, geram o mesmo save. Rodada simultânea encerra apenas após todas as partidas, com acréscimos finais de 3..7 minutos.
 - Pausar, continuar e avançar um minuto não reiniciam partidas ao navegar entre abas. Arquivos e escalação pré-jogo ficam bloqueados durante a sessão. Decisões ao vivo atuam apenas no clube gerenciado, inclusive durante pausa.
-- Mentalidade/estilo/formação são comandos imediatos. Substituição exige escolher Sai/Entra e confirmar: até cinco, sem reentrada de removidos/expulsos, respeitando a função de goleiro. Reservas entram com 100 de energia, conforme o requisito do motor.
-- Cada placar da rodada é selecionável. O campo 2D exibe a formação, os jogadores ativos, energia e nota; ambos os campos são orientados ao próprio ataque, não uma animação de movimentação real. Há lista textual alternativa.
+- Mentalidade/estilo/formação são comandos imediatos. Substituição permite dois cliques nas listas (titular e reserva) ou o formulário Sai/Entra/Confirmar: até cinco, sem reentrada de removidos/expulsos, respeitando a função de goleiro. Decisões aceitas pausam atomicamente a rodada para revisão. Reservas entram com 100 de energia, conforme o requisito do motor.
+- Cada placar da rodada é selecionável. O campo 2D único exibe as duas formações espelhadas, jogadores ativos, energia, nota e marcas reais. Cada jogador abre um cartão de ações; há lista textual alternativa. É posição fixa por formação, não animação física. A central completa (velocidades, tabela projetada, narração e pós-jogo) está documentada em `docs/central-rodada-ao-vivo.md`.
 
 ## Estatísticas e resultados
 

@@ -64,7 +64,8 @@ test('detailed: migração explícita, decisões, cinco trocas, pausa entre abas
   await page.setViewportSize({ width: 375, height: 812 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: test.info().outputPath('detailed-live-mobile.png'), fullPage: true });
-  await page.getByRole('button', { name: 'Finalizar rodada', exact: true }).click();
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: 'Simular Restante', exact: true }).click();
   await expect(page.locator('.brand')).toContainText('Rodada 2 de 38');
   const result = await download(page);
   const ownFixture = result.origin.fixtures.find((fixture: any) => fixture.round === 1 && [fixture.homeId, fixture.awayId].includes(result.origin.managedClubId));
@@ -92,7 +93,8 @@ test('detailed: 101 mudanças táticas no mesmo minuto preservam download e reto
   const mentality = page.locator('.live-decisions').getByLabel('Mentalidade', { exact: true });
   for (let index = 0; index < 101; index++) await mentality.selectOption(index % 2 ? 'defensive' : 'attacking');
   await expect(page.locator('.mini-score .clock')).toHaveText(clock);
-  await page.getByRole('button', { name: 'Finalizar rodada', exact: true }).click();
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: 'Simular Restante', exact: true }).click();
   const saved = await download(page);
   const minute = Number(clock.replace('′', ''));
   const fixture = saved.origin.fixtures.find((fixture: any) => fixture.round === 1 && [fixture.homeId, fixture.awayId].includes(saved.origin.managedClubId));
@@ -109,7 +111,8 @@ test('detailed: rodada rápida e ao vivo sem decisões geram o mesmo save e arqu
   const quick = await download(page);
   await load(page, initial);
   await page.getByRole('button', { name: 'Acompanhar ao vivo', exact: true }).click();
-  await page.getByRole('button', { name: 'Finalizar rodada', exact: true }).click();
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: 'Simular Restante', exact: true }).click();
   expect(await download(page)).toEqual(quick);
   await page.locator('input[type=file]').setInputFiles({ name: 'invalid.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...quick, lineup: ['bad'] })) });
   await expect(page.getByRole('alert')).toBeVisible();

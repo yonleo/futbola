@@ -6,7 +6,7 @@ O repositório público não inclui ZIP, base gerada com escudos, referências a
 
 ## Interface principal retrô (React)
 
-Execute `npm run dev` e abra o endereço local do Vite. Esta é a interface principal: abas Clube, Elenco & Tática, Rodada, Campeonatos & Ligas e Mercado, tabelas ordenáveis e painéis retrô próprios. Jogar rodada simula direto; Acompanhar ao vivo permite pausar, avançar minuto e finalizar. O mini-placar e o estado persistem ao consultar outras abas.
+Execute `npm run dev` e abra o endereço local do Vite. Esta é a interface principal: abas Clube, Elenco & Tática, Rodada, Campeonatos & Ligas e Mercado, tabelas ordenáveis e painéis retrô próprios. Jogar rodada simula direto; Acompanhar ao vivo permite pausar, avançar minuto e finalizar. O mini-placar e o estado persistem ao consultar outras abas. No motor detalhado, a central reúne placar eletrônico, velocidades 1x/2x/4x/Turbo, campo interativo, troca rápida, estatísticas/fluxo e tabela projetada, com resumo pós-jogo. Consulte `docs/central-rodada-ao-vivo.md`.
 
 Durante uma rodada ativa não é possível alterar escalação nem salvar/carregar/trocar carreira: finalize a rodada antes de exportar. Fechar/recarregar aceitando sair perde o progresso não exportado; não existe salvamento automático. Mercado permite consultar e filtrar os atletas, ainda sem negociações. No clássico não há lesões/cartões/fadiga. Ao ativar o motor detalhado, energia, cartões, suspensões e substituições passam a ser simulados e exibidos de verdade; lesões continuam fora do escopo.
 
