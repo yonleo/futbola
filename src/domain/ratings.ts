@@ -1,3 +1,4 @@
+import { RATING_BALANCE as R } from './matchBalance';
 import type { Position } from './types';
 
 export interface PlayerActions {
@@ -19,6 +20,8 @@ export interface PlayerActions {
   passesAttempted: number;
   passesCompleted: number;
   cleanSheetMinutes: number;
+  xgCreated?: number;
+  xgConverted?: number;
 }
 
 /** Novo acumulador por atleta/partida; nunca compartilha estado entre chamadas. */
@@ -50,39 +53,47 @@ export function emptyPlayerActions(): PlayerActions {
  */
 export function ratePlayer(actions: PlayerActions, position: Position): number {
   for (const key of Object.keys(emptyPlayerActions()) as (keyof PlayerActions)[]) {
-    if (!Number.isFinite(actions[key]) || actions[key] < 0) throw new Error(`Ação de jogador inválida: ${key}.`);
+    if (!Number.isFinite(actions[key]) || actions[key]! < 0) throw new Error(`Ação de jogador inválida: ${key}.`);
   }
   if (actions.minutes === 0) return 6;
   const defender = position === 'CB' || position === 'FB';
   const keeper = position === 'GK';
   const cap = (value: number, maximum: number) => Math.min(value, maximum);
-  let rating = 6.2
-    + cap(actions.goals, 5) * 0.9
-    + cap(actions.assists, 4) * 0.6
-    + cap(actions.shotsOnTarget, 8) * 0.05
-    + cap(actions.keyPasses, 8) * 0.10
-    + cap(actions.tackles, 10) * (defender ? 0.08 : 0.05)
-    + cap(actions.interceptions, 10) * (defender ? 0.07 : 0.04)
-    - cap(actions.shotsOffTarget, 100) * 0.03
-    - cap(actions.bigChancesMissed, 100) * 0.18
-    - cap(actions.errors, 100) * 0.6
-    - cap(actions.yellowCards, 100) * 0.2
-    - cap(actions.redCards, 100) * 1.6;
+  let rating = R.baseline
+    + cap(actions.goals, 5) * R.goal
+    + cap(actions.assists, 4) * R.assist
+    + cap(actions.shotsOnTarget, 8) * R.onTarget
+    + cap(actions.keyPasses, 8) * R.keyPass
+    + cap(actions.tackles, 10) * (defender ? R.tackleDefense : R.tackleOther)
+    + cap(actions.interceptions, 10) * (defender ? R.interceptionDefense : R.interceptionOther)
+    - cap(actions.shotsOffTarget, 100) * R.offTarget
+    - cap(actions.bigChancesMissed, 100) * R.bigMiss
+    - cap(actions.errors, 100) * R.error
+    - cap(actions.yellowCards, 100) * R.yellow
+    - cap(actions.redCards, 100) * R.red;
+  if (actions.xgCreated !== undefined) {
+    if (!Number.isFinite(actions.xgCreated) || actions.xgCreated < 0) throw new Error('xG criado inválido.');
+    rating += Math.min(actions.xgCreated, 2) * R.xgCreated;
+  }
+  if (actions.xgConverted !== undefined) {
+    if (!Number.isFinite(actions.xgConverted) || actions.xgConverted < 0) throw new Error('xG convertido inválido.');
+    rating += Math.min(actions.xgConverted, 2) * R.xgConverted;
+  }
   if (keeper) {
-    rating += cap(actions.saves, 12) * 0.11
-      + Math.min(actions.difficultSaves, actions.saves, 6) * 0.14;
+    rating += cap(actions.saves, 12) * R.save
+      + Math.min(actions.difficultSaves, actions.saves, 6) * R.difficultSave;
   }
   if (keeper || defender) {
-    rating -= cap(actions.goalsConceded, 100) * (keeper ? 0.18 : 0.10);
+    rating -= cap(actions.goalsConceded, 100) * (keeper ? R.concededKeeper : R.concededDefense);
     if (actions.goalsConceded === 0) {
-      rating += Math.min(actions.cleanSheetMinutes, actions.minutes, 90) / 90 * (keeper ? 0.4 : 0.3);
+      rating += Math.min(actions.cleanSheetMinutes, actions.minutes, 90) / 90 * (keeper ? R.cleanKeeper : R.cleanDefense);
     }
   }
   if (actions.passesAttempted > 0) {
     const accuracy = Math.min(actions.passesCompleted / actions.passesAttempted, 1);
     rating += Math.max(-0.45, Math.min(0.25, accuracy - 0.75)) * Math.min(actions.passesAttempted / 30, 1);
   }
-  return Math.round(Math.max(3, Math.min(10, rating)) * 10) / 10;
+  return Math.round(Math.max(R.min, Math.min(R.max, rating)) * 10) / 10;
 }
 
 /** Empate pela nota exibida, depois pelo ID em ordem de código (sem locale/RNG). */

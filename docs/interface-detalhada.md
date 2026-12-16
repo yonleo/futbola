@@ -6,6 +6,10 @@ A autorização de 15/12/2026 conecta a API detailed-1 à interface principal. U
 
 O controlador guarda a carreira real e a sessão fora das telas. `careerView.ts` cria uma projeção de leitura para consultas comuns, nunca usada como save v1 da carreira detalhada. Exportação usa exclusivamente o codec da versão real. A escalação nova fica em `DetailedCareer.lineup`, sem alterar `origin`; campos opcionais mantêm saves v2 anteriores legíveis. v1 mantém limite de 8 MB, v2 de 32 MB. Comandos táticos entre ticks não têm limite artificial de eventos por minuto/partida no codec; a consistência dos vínculos e o limite global de tamanho continuam validados. Sem auto-save ou importação de partida parcial.
 
+## Modelo causal events-1 — 16/12/2026
+
+Novas ativações explícitas usam o motor por eventos/setores; saves detalhados antigos sem marca mantêm o perfil anterior. A faixa de informação identifica o modelo. A UI apresenta finalizações bloqueadas separadas de fora, recuperações ofensivas e pancadas leves reais; narrar não consome RNG. O save pode transportar circulação em `packedEvents`, reconstruída pelo codec sem perda. Consulte `docs/motor-eventos-setores.md` para regras e compatibilidade. Gestão v3 já permite compras/observação conforme `docs/gestao-competicoes-mercado.md`; referências a Mercado apenas consulta neste documento são históricas.
+
 ## Antes e durante a rodada
 
 - Elenco & Tática oferece cinco mentalidades, sete estilos e cinco formações no detalhado; mostra energia e jogos de suspensão reais. Suspensos não podem ser selecionados. Autoescalar exclui suspensos; a regra automática mantém a ordem-base 4-3-3, portanto revise a adequação às funções ao escolher outra formação.

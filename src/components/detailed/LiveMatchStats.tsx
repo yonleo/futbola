@@ -12,6 +12,8 @@ const fields: StatField[] = [
   { key: 'shots', label: 'Finalizações' },
   { key: 'onTarget', label: 'No alvo' },
   { key: 'offTarget', label: 'Fora do alvo' },
+  { key: 'blockedShots', label: 'Bloqueadas' },
+  { key: 'offensiveRecoveries', label: 'Recuperações ofensivas' },
   { key: 'bigChances', label: 'Grandes chances' },
   { key: 'xg', label: 'Gols esperados (xG)' },
   { key: 'corners', label: 'Escanteios' },
@@ -27,18 +29,18 @@ const fields: StatField[] = [
 const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
 const percentNumber = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const xgNumber = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const format = (value: number, field: StatField) => field.percent
+const format = (value: number | undefined, field: StatField) => value === undefined ? '—' : field.percent
   ? `${percentNumber.format(value)}%`
   : field.key === 'xg' ? xgNumber.format(value) : number.format(value);
 const HOME_COLOR = '#257de0';
 const AWAY_COLOR = '#f47230';
 
 export default function LiveMatchStats({ result, homeName, awayName }: LiveMatchStatsProps) {
-  const rows = fields.map(field => {
+  const rows = fields.filter(field => result.homeStats[field.key] !== undefined || result.awayStats[field.key] !== undefined).map(field => {
     const home = result.homeStats[field.key];
     const away = result.awayStats[field.key];
-    const maximum = field.percent ? 100 : Math.max(home, away);
-    const width = (value: number) => maximum > 0 ? Math.min(100, Math.max(0, value / maximum * 100)) : 0;
+    const maximum = field.percent ? 100 : Math.max(...[home, away].filter((value): value is number => value !== undefined));
+    const width = (value: number | undefined) => value !== undefined && maximum > 0 ? Math.min(100, Math.max(0, value / maximum * 100)) : 0;
     const scale = field.percent
       ? 'Escala de 0 a 100% para cada equipe, independentemente; as barras não são somadas.'
       : `Escala compartilhada nesta comparação: 0 a ${format(maximum, field)} (maior valor do par; rótulo arredondado). Não compare comprimentos entre estatísticas.`;

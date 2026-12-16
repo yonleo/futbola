@@ -2,6 +2,9 @@ import type { Career, Club, Player } from './types';
 import type { Tactics, FormationSlot } from './tactics';
 import type { PlayerActions } from './ratings';
 
+export type SimulationModel = 'events-1' | 'legacy';
+export type Zone = 'defensive' | 'midfield' | 'attacking';
+export type Phase = 'recovery' | 'progression' | 'creation' | 'finish' | 'restart';
 export type Side = 'home' | 'away';
 export interface LivePlayer {
   player: Player;
@@ -27,6 +30,8 @@ export interface DetailedStats {
   shots: number;
   onTarget: number;
   offTarget: number;
+  blockedShots?: number;
+  offensiveRecoveries?: number;
   bigChances: number;
   xg: number;
   corners: number;
@@ -38,7 +43,7 @@ export interface DetailedStats {
   passesCompleted: number;
   passAccuracy: number;
 }
-export type DetailedEventType = 'goal' | 'shot' | 'yellow' | 'red' | 'substitution' | 'tactics' | 'corner' | 'foul' | 'tackle' | 'interception' | 'error';
+export type DetailedEventType = 'goal' | 'shot' | 'yellow' | 'red' | 'substitution' | 'tactics' | 'corner' | 'foul' | 'tackle' | 'interception' | 'error' | 'recovery' | 'progression' | 'pass' | 'turnover' | 'injury';
 export interface DetailedEvent {
   id: string;
   minute: number;
@@ -47,6 +52,13 @@ export interface DetailedEvent {
   playerId?: string;
   otherPlayerId?: string;
   assistId?: string;
+  sequenceId?: string;
+  zone?: Zone;
+  phase?: Phase;
+  outcome?: 'goal' | 'save' | 'offTarget' | 'blocked';
+  completed?: boolean;
+  description?: string;
+  attackType?: 'positional' | 'counter' | 'setPiece' | 'rebound';
   quality?: number;
   onTarget?: boolean;
   tactics?: Tactics;
@@ -54,6 +66,8 @@ export interface DetailedEvent {
 }
 export interface MomentumPoint { minute: number; value: number; eventIds: string[] }
 export interface DetailedResult {
+  simulationModel?: SimulationModel;
+  context?: { competitionId?: string; homeStrength: number; awayStrength: number };
   homeGoals: number;
   awayGoals: number;
   homeStats: DetailedStats;
@@ -65,6 +79,9 @@ export interface DetailedResult {
   mvp: { playerId: string; rating: number } | null;
 }
 export interface DetailedMatch {
+  simulationModel?: SimulationModel;
+  possession?: { side: Side; zone: Zone; transition: boolean; restart?: 'corner' | 'rebound' | 'freeKick' };
+  sequenceCount?: number;
   stateVersion: 2;
   engineVersion: 'detailed-1';
   minute: number;
@@ -80,6 +97,8 @@ export interface DetailedMatch {
 export type MatchCommand = { type: 'tactics'; tactics: Tactics } |
   { type: 'substitute'; outgoingId: string; incomingId: string };
 export interface MatchOptions {
+  simulationModel?: SimulationModel;
+  competitionId?: string;
   seed: number;
   homeLineup?: string[];
   awayLineup?: string[];
@@ -103,6 +122,7 @@ export interface PlayerCareerRecord {
 // Migração explícita: origin preserva integralmente o estado mvp-1 no ponto da migração.
 // Resultados novos não são convertidos em gols/chutes fictícios do formato antigo.
 export interface DetailedCareer {
+  simulationModel?: SimulationModel;
   schemaVersion: 2 | 3;
   management?: import('./management').Management;
   engineVersion: 'detailed-1';

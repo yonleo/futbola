@@ -1,3 +1,5 @@
+import { MENTALITY_MODIFIERS, STYLE_MODIFIERS, FORMATION_MODIFIERS, MATCH_BALANCE } from './matchBalance';
+import type { Attributes, Player } from './types';
 import type { Position } from './types';
 
 export type TacticalMentality = 'ultraDefensive' | 'defensive' | 'balanced' | 'attacking' | 'ultraAttacking';
@@ -94,31 +96,6 @@ export interface TacticalModifiers {
 // consumo ou pressão). Não aplicar todos como bônus globais de força/conversão.
 // Mais volume/pressão custa exposição e energia; posse/tiki-taka troca volume por
 // circulação; jogo direto troca precisão por volume; bloco baixo abdica da bola.
-const MENTALITY_MODIFIERS: Record<TacticalMentality, TacticalModifiers> = {
-  ultraDefensive: { possession: 0.94, volume: 0.86, quality: 0.97, exposure: 0.83, passes: 0.94, accuracy: 1, fouls: 1.04, stamina: 0.94, pressure: 0.84 },
-  defensive: { possession: 0.98, volume: 0.94, quality: 1, exposure: 0.92, passes: 0.98, accuracy: 1, fouls: 1.02, stamina: 0.97, pressure: 0.93 },
-  balanced: { possession: 1, volume: 1, quality: 1, exposure: 1, passes: 1, accuracy: 1, fouls: 1, stamina: 1, pressure: 1 },
-  attacking: { possession: 1.02, volume: 1.08, quality: 1.02, exposure: 1.10, passes: 1.02, accuracy: 0.99, fouls: 1.02, stamina: 1.06, pressure: 1.07 },
-  ultraAttacking: { possession: 1.02, volume: 1.14, quality: 1.01, exposure: 1.20, passes: 1.03, accuracy: 0.97, fouls: 1.05, stamina: 1.12, pressure: 1.12 },
-};
-const STYLE_MODIFIERS: Record<PlayStyle, TacticalModifiers> = {
-  possession: { possession: 1.10, volume: 0.96, quality: 1.02, exposure: 0.98, passes: 1.12, accuracy: 1.04, fouls: 0.96, stamina: 1.03, pressure: 0.97 },
-  tikiTaka: { possession: 1.13, volume: 0.91, quality: 1.06, exposure: 1.03, passes: 1.16, accuracy: 1.06, fouls: 0.95, stamina: 1.08, pressure: 1.02 },
-  counter: { possession: 0.90, volume: 0.97, quality: 1.10, exposure: 1.02, passes: 0.86, accuracy: 0.95, fouls: 1.02, stamina: 1.06, pressure: 0.91 },
-  buildUp: { possession: 1.02, volume: 0.98, quality: 1.02, exposure: 1, passes: 1.03, accuracy: 1.02, fouls: 0.98, stamina: 1, pressure: 0.98 },
-  longBall: { possession: 0.90, volume: 1.08, quality: 0.94, exposure: 1.05, passes: 0.84, accuracy: 0.90, fouls: 1.06, stamina: 0.98, pressure: 0.96 },
-  highPress: { possession: 1.05, volume: 1.09, quality: 1.01, exposure: 1.10, passes: 1.02, accuracy: 0.98, fouls: 1.10, stamina: 1.14, pressure: 1.18 },
-  lowBlock: { possession: 0.88, volume: 0.88, quality: 1.03, exposure: 0.87, passes: 0.89, accuracy: 0.97, fouls: 1.05, stamina: 0.93, pressure: 0.82 },
-};
-// Formação é efeito secundário pequeno, além das funções da escalação. Não deve
-// substituir a força dos atletas nem voltar a contar a adequação posicional.
-const FORMATION_MODIFIERS: Record<Formation, Partial<TacticalModifiers>> = {
-  '4-4-2': {},
-  '4-3-3': { possession: 0.98, volume: 1.03, quality: 1.02, exposure: 1.04, passes: 0.98, accuracy: 0.99 },
-  '4-2-3-1': { possession: 1.03, volume: 0.98, quality: 1.02, exposure: 0.98, passes: 1.03, accuracy: 1.01, stamina: 1.02, pressure: 1.02 },
-  '3-5-2': { possession: 1.04, volume: 1.02, quality: 0.99, exposure: 1.05, passes: 1.03, accuracy: 0.99, stamina: 1.04, pressure: 1.02 },
-  '5-3-2': { possession: 0.95, volume: 0.94, quality: 1.02, exposure: 0.91, passes: 0.94, accuracy: 0.98, fouls: 1.02, stamina: 0.98, pressure: 0.94 },
-};
 
 /** Combina escolhas sem RNG; teto/piso limitam a acumulação das três camadas. */
 export function tacticalModifiers(tactics: Tactics): TacticalModifiers {
@@ -126,7 +103,7 @@ export function tacticalModifiers(tactics: Tactics): TacticalModifiers {
   const mental = MENTALITY_MODIFIERS[mentality], plan = STYLE_MODIFIERS[style], shape = FORMATION_MODIFIERS[formation];
   const result = {} as TacticalModifiers;
   for (const key of Object.keys(mental) as (keyof TacticalModifiers)[]) {
-    result[key] = Math.max(0.75, Math.min(1.30, mental[key] * plan[key] * (shape[key] ?? 1)));
+    result[key] = Math.max(MATCH_BALANCE.modifierMin, Math.min(MATCH_BALANCE.modifierMax, mental[key] * plan[key] * (shape[key] ?? 1)));
   }
   return result;
 }
@@ -141,5 +118,32 @@ export function tacticalModifiers(tactics: Tactics): TacticalModifiers {
 export function effectiveAttribute(base: number, energy: number, natural: boolean): number {
   if (!Number.isFinite(base) || base < 0 || !Number.isFinite(energy)) throw new Error('Atributo ou energia inválidos.');
   const condition = Math.max(0, Math.min(100, energy)) / 100;
-  return base * (0.65 + 0.35 * condition) * (natural ? 1 : 0.8);
+  return base * (MATCH_BALANCE.legacyFatigueFloor + MATCH_BALANCE.legacyFatigueSpan * condition) * (natural ? 1 : MATCH_BALANCE.positionalFactor);
 }
+
+// O perfil causal passa todos os atributos pelo mesmo ponto de fadiga/posição.
+// A API effectiveAttribute acima permanece congelada para snapshots legacy.
+export function getEffectivePlayerAttributes(player: Player, energy: number, natural = true): Attributes {
+  if (!Number.isFinite(energy)) throw new Error('Energia inválida.');
+  const factor = (MATCH_BALANCE.fatigueFloor + MATCH_BALANCE.fatigueSpan * Math.max(0, Math.min(100, energy)) / 100) * (natural ? 1 : MATCH_BALANCE.positionalFactor);
+  return Object.fromEntries(Object.entries(player.attributes).map(([key, value]) => {
+    if (!Number.isFinite(value) || value < 0) throw new Error('Atributo inválido.');
+    return [key, value * factor];
+  })) as unknown as Attributes;
+}
+export const MENTALITY_TRADEOFFS: Record<TacticalMentality, string> = {
+  ultraDefensive: 'Protege a área; entrega território e quase não cria.',
+  defensive: 'Compactação e segurança; menor volume ofensivo.',
+  balanced: 'Referência neutra; não maximiza ataque nem proteção.',
+  attacking: 'Mais presença e criação; espaço nas costas e maior consumo.',
+  ultraAttacking: 'Máximo risco e volume; alta exposição e desgaste.',
+};
+export const STYLE_TRADEOFFS: Record<PlayStyle, string> = {
+  possession: 'Mais controle e circulação; chances travadas contra bloco baixo.',
+  tikiTaka: 'Progressão curta e criação; exige passe e expõe transições quando erra.',
+  counter: 'Poucas chegadas, de qualidade quando há espaço; entrega posse.',
+  buildUp: 'Saída estável e gradual; não acelera tanto as transições.',
+  longBall: 'Pula pressão no meio; menos precisão e mais segundas bolas.',
+  highPress: 'Recupera no ataque; desgasta e deixa espaço se superado.',
+  lowBlock: 'Protege a área e poupa energia; cede território e criação.',
+};

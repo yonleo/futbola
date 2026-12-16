@@ -10,7 +10,7 @@ export interface LiveEventFeedProps {
 }
 
 type ScrollAnchor = { id?: string; offset: number; top: number };
-const keyEvents = new Set<DetailedEvent['type']>(['goal', 'shot', 'yellow', 'red', 'substitution', 'tactics', 'error']);
+const keyEvents = new Set<DetailedEvent['type']>(['goal', 'shot', 'yellow', 'red', 'substitution', 'tactics', 'error', 'injury']);
 
 export default function LiveEventFeed({ result, career, match }: LiveEventFeedProps) {
   const viewport = useRef<HTMLDivElement>(null);
@@ -41,9 +41,12 @@ export default function LiveEventFeed({ result, career, match }: LiveEventFeedPr
   function describe(event: DetailedEvent) {
     switch (event.type) {
       case 'goal': return <>Gol de {playerName(event.playerId)}{event.assistId && <>; assistência de {playerName(event.assistId)}</>}.</>;
-      case 'shot': return event.onTarget
-        ? <>Finalização no alvo de {playerName(event.playerId)}. <strong>Defesa{event.quality !== undefined && event.quality >= .18 ? ' difícil' : ''}</strong> de {opposingName(event.teamId)}.</>
-        : <>Finalização {event.onTarget === false ? 'fora do alvo' : '(alvo não informado)'} de {playerName(event.playerId)}.</>;
+      case 'shot': return event.outcome === 'blocked'
+        ? <>Finalização bloqueada de {playerName(event.playerId)}.</>
+        : event.outcome === 'save' || event.onTarget
+          ? <>Finalização no alvo de {playerName(event.playerId)}. <strong>Defesa{event.quality !== undefined && event.quality >= .18 ? ' difícil' : ''}</strong> de {opposingName(event.teamId)}.</>
+          : <>Finalização {event.outcome === 'offTarget' || event.onTarget === false ? 'fora do alvo' : '(alvo não informado)'} de {playerName(event.playerId)}.</>;
+      case 'injury': return <>{playerName(event.playerId)}: {event.description ?? 'Atendimento por lesão; gravidade não informada.'}</>;
       case 'yellow': return <>Cartão amarelo para {playerName(event.playerId)}.</>;
       case 'red': return <>Cartão vermelho para {playerName(event.playerId)}{event.reason === 'secondYellow' ? ' (segundo amarelo)' : event.reason === 'directRed' ? ' (direto)' : ''}.</>;
       case 'substitution': return <>Substituição: sai {playerName(event.playerId)}; entra {playerName(event.otherPlayerId)}.</>;

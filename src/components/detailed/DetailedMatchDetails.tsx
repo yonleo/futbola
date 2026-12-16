@@ -15,7 +15,7 @@ export interface DetailedMatchDetailsProps {
   match?: DetailedMatch;
 }
 
-type StatRow = { key: keyof DetailedStats; label: string; home: number; away: number; format?: 'percent' | 'decimal' };
+type StatRow = { key: keyof DetailedStats; label: string; home: number | undefined; away: number | undefined; format?: 'percent' | 'decimal' };
 type RatingRow = { id: string; name: string; team: string; rating: number; live?: LivePlayer };
 const decimal = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const xg = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -24,6 +24,8 @@ const statFields: { key: StatRow['key']; label: string; format?: StatRow['format
   { key: 'shots', label: 'Finalizações' },
   { key: 'onTarget', label: 'No alvo' },
   { key: 'offTarget', label: 'Fora do alvo' },
+  { key: 'blockedShots', label: 'Bloqueadas' },
+  { key: 'offensiveRecoveries', label: 'Recuperações ofensivas' },
   { key: 'bigChances', label: 'Grandes chances' },
   { key: 'xg', label: 'Gols esperados (xG)', format: 'decimal' },
   { key: 'corners', label: 'Escanteios' },
@@ -55,8 +57,9 @@ const actionFields: { key: keyof PlayerActions; label: string }[] = [
   { key: 'passesCompleted', label: 'Passes completos' },
   { key: 'cleanSheetMinutes', label: 'Minutos sem sofrer gol' },
 ];
-const keyEventTypes: DetailedEvent['type'][] = ['goal', 'shot', 'yellow', 'red', 'substitution', 'tactics', 'error'];
-function formatStat(row: StatRow, value: number) {
+const keyEventTypes: DetailedEvent['type'][] = ['goal', 'shot', 'yellow', 'red', 'substitution', 'tactics', 'error', 'injury'];
+function formatStat(row: StatRow, value: number | undefined) {
+  if (value === undefined) return '—';
   if (row.format === 'percent') return `${decimal.format(value)}%`;
   if (row.format === 'decimal') return xg.format(value);
   return value;
@@ -80,7 +83,7 @@ export default function DetailedMatchDetails({ result, career, homeId, awayId, m
     const teamId = livePlayers.get(id)?.teamId ?? players.get(id)?.clubId;
     return teamId ? clubs.get(teamId) ?? teamId : 'Clube não identificado';
   };
-  const stats: StatRow[] = statFields.map(field => ({ ...field, home: result.homeStats[field.key], away: result.awayStats[field.key] }));
+  const stats: StatRow[] = statFields.filter(field => result.homeStats[field.key] !== undefined || result.awayStats[field.key] !== undefined).map(field => ({ ...field, home: result.homeStats[field.key], away: result.awayStats[field.key] }));
   const ratings: RatingRow[] = Object.entries(result.ratings).map(([id, value]) => ({
     id, name: playerName(id), team: playerTeam(id), rating: value, live: livePlayers.get(id)?.live,
   }));
@@ -98,7 +101,8 @@ export default function DetailedMatchDetails({ result, career, homeId, awayId, m
   function describeEvent(event: DetailedEvent) {
     switch (event.type) {
       case 'goal': return <>Gol de {playerName(event.playerId)}{event.assistId && <>; assistência de {playerName(event.assistId)}</>}.</>;
-      case 'shot': return <>Finalização {event.onTarget ? 'no alvo' : 'fora do alvo'} de {playerName(event.playerId)}.</>;
+      case 'shot': return <>Finalização {event.outcome === 'blocked' ? 'bloqueada' : event.outcome === 'save' || event.onTarget ? 'no alvo' : event.outcome === 'offTarget' || event.onTarget === false ? 'fora do alvo' : '(alvo não informado)'} de {playerName(event.playerId)}.</>;
+      case 'injury': return <>{playerName(event.playerId)}: {event.description ?? 'Atendimento por lesão; gravidade não informada.'}</>;
       case 'yellow': return <>Cartão amarelo para {playerName(event.playerId)}.</>;
       case 'red': return <>Cartão vermelho para {playerName(event.playerId)}{event.reason === 'secondYellow' ? ' (segundo amarelo)' : event.reason === 'directRed' ? ' (direto)' : ''}.</>;
       case 'substitution': return <>Substituição: sai {playerName(event.playerId)}; entra {playerName(event.otherPlayerId)}.</>;
@@ -123,8 +127,8 @@ export default function DetailedMatchDetails({ result, career, homeId, awayId, m
     <RetroPanel title="Estatísticas da partida">
       <RetroTable<StatRow> caption={`Estatísticas: ${homeName} e ${awayName}`} className="match-stats" rows={stats} rowKey={row => row.key} columns={[
         { key: 'stat', label: 'Estatística', value: row => row.label },
-        { key: 'home', label: homeName, numeric: true, value: row => row.home, render: row => formatStat(row, row.home) },
-        { key: 'away', label: awayName, numeric: true, value: row => row.away, render: row => formatStat(row, row.away) },
+        { key: 'home', label: homeName, numeric: true, value: row => row.home ?? '—', render: row => formatStat(row, row.home) },
+        { key: 'away', label: awayName, numeric: true, value: row => row.away ?? '—', render: row => formatStat(row, row.away) },
       ]} />
       <p className="table-help">xG e notas são cálculos do modelo de simulação, não avaliações oficiais.</p>
     </RetroPanel>

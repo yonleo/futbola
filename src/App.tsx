@@ -45,7 +45,7 @@ export default function App() {
               <div className="match-actions"><button type="button" className="primary" onClick={ui.quickRound} disabled={ui.busy || !!ui.lineupError} aria-describedby={ui.lineupError ? 'round-lineup-error' : undefined}>Jogar rodada</button><button type="button" onClick={ui.startLive} disabled={ui.busy || !!ui.lineupError}>Acompanhar ao vivo</button></div>
             </section>}
           {ui.lineupError && !finished && <p id="round-lineup-error" className="error">Corrija a escalação: {ui.lineupError}</p>}
-          <div className="engine-choice">{detailed ? <p>Motor detalhado · descanso de três dias entre rodadas · save v{detailed.schemaVersion}</p> : <><p>Motor clássico · save v1</p><button type="button" onClick={ui.migrate} disabled={ui.active || ui.busy}>Ativar motor detalhado</button></>}</div>
+          <div className="engine-choice">{detailed ? <p>Motor detalhado {detailed.simulationModel === 'events-1' ? 'por eventos/setores' : 'anterior'} · descanso de três dias entre rodadas · save v{detailed.schemaVersion}</p> : <><p>Motor clássico · save v1</p><button type="button" onClick={ui.migrate} disabled={ui.active || ui.busy}>Ativar motor detalhado</button></>}</div>
           <div className="screen-content">
             {ui.view === 'club' && <DashboardScreen career={career} onSquad={() => ui.setView('squad')} />}
             {ui.view === 'squad' && <SquadTacticsScreen detailed={detailed} onTactics={ui.changeTactics} career={career} onChange={ui.changeCareer} locked={ui.busy || finished || ui.active} />}

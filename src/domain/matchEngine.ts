@@ -1,232 +1,300 @@
 import { autoLineup } from './game';
 import { clamp, randomStep } from './random';
-import { DEFAULT_TACTICS, FORMATIONS, effectiveAttribute, tacticalModifiers, validateTactics } from './tactics';
+import { MATCH_BALANCE as B } from './matchBalance';
+import { DEFAULT_TACTICS, FORMATIONS, getEffectivePlayerAttributes, tacticalModifiers, validateTactics } from './tactics';
 import { emptyPlayerActions, ratePlayer, selectMvp } from './ratings';
+import * as legacy from './legacyMatchEngine';
 import type { Club } from './types';
-import type { DetailedEvent, DetailedMatch, DetailedStats, LivePlayer, LiveTeam, MatchCommand, MatchOptions, PitchPlayer, Side } from './detailedTypes';
+import type { DetailedEvent, DetailedMatch, DetailedStats, LivePlayer, LiveTeam, MatchCommand, MatchOptions, PitchPlayer, Side, Zone } from './detailedTypes';
 export type { DetailedMatch, DetailedResult, MatchCommand, MatchOptions, MomentumPoint } from './detailedTypes';
 
-const opponent = (side: Side): Side => side === 'home' ? 'away' : 'home';
-const statsOf = (state: DetailedMatch, side: Side) => side === 'home' ? state.result.homeStats : state.result.awayStats;
+const opposite = (side: Side): Side => side === 'home' ? 'away' : 'home';
+const statsOf = (s: DetailedMatch, side: Side) => side === 'home' ? s.result.homeStats : s.result.awayStats;
 const active = (team: LiveTeam) => team.lineup.flatMap(id => id ? [team.players[id]] : []);
-const emptyStats = (): DetailedStats => ({ possession: 50, possessionUnits: 0, shots: 0, onTarget: 0, offTarget: 0, bigChances: 0, xg: 0, corners: 0, fouls: 0, yellowCards: 0, redCards: 0, saves: 0, passesAttempted: 0, passesCompleted: 0, passAccuracy: 0 });
-function teamState(club: Club, ids: string[], tactics: LiveTeam['tactics'], ai: boolean, energy: Record<string, number>): LiveTeam {
-  const slots = FORMATIONS[tactics.formation];
-  if (new Set(club.players.map(player => player.id)).size !== club.players.length) throw new Error('IDs duplicados no elenco.');
-  if (ids.length !== 11 || new Set(ids).size !== 11 || ids.some(id => !club.players.some(player => player.id === id))) throw new Error('Escale onze jogadores diferentes do clube.');
-  const players: LiveTeam['players'] = {};
-  for (const player of club.players) {
-    const slot = ids.indexOf(player.id);
-    if (slot >= 0 && ((slots[slot].position === 'GK') !== (player.position === 'GK'))) throw new Error('Use um goleiro no gol e jogadores de linha nas demais funções.');
-    const initial = energy[player.id] ?? 100;
-    if (!Number.isFinite(initial) || initial < 0 || initial > 100) throw new Error('Energia inicial inválida.');
-    players[player.id] = { player: structuredClone(player), energy: initial, status: slot >= 0 ? 'playing' : 'bench', slot: slot < 0 ? null : slot, enteredAt: slot < 0 ? null : 0, leftAt: null, actions: emptyPlayerActions(), rating: slot >= 0 ? 6.2 : 6 };
-  }
-  return { id: club.id, tactics: structuredClone(tactics), lineup: [...ids], players, substitutions: 0, ai };
+const field = (team: LiveTeam) => active(team).filter(p => p.player.position !== 'GK');
+const effective = (p: LivePlayer, team: LiveTeam) => getEffectivePlayerAttributes(p.player, p.energy, p.player.position === FORMATIONS[team.tactics.formation][p.slot!].position);
+function emit(s: DetailedMatch, event: Omit<DetailedEvent, 'id' | 'minute'>) {
+  const item: DetailedEvent = { ...event, id: `e${s.result.events.length + 1}`, minute: s.minute };
+  s.result.events.push(item);
+  return item;
 }
-export function startDetailedMatch(home: Club, away: Club, options: MatchOptions): DetailedMatch {
-  if (home.id === away.id) throw new Error('Mandante e visitante devem ser diferentes.');
-  if (home.players.some(player => away.players.some(other => other.id === player.id))) throw new Error('IDs de atletas devem ser únicos na partida.');
-  if (!Number.isInteger(options.seed) || options.seed < 0 || options.seed > 4294967295) throw new Error('Seed deve ser uint32.');
-  const rng = randomStep(options.seed);
-  return { stateVersion: 2, engineVersion: 'detailed-1', minute: 0, endMinute: 93 + Math.floor(rng.value * 5), rngState: rng.state, neutral: options.neutral ?? false, status: 'playing',
-    home: teamState(home, options.homeLineup ?? autoLineup(home), validateTactics(options.homeTactics ?? DEFAULT_TACTICS), options.homeAI ?? false, options.initialEnergy ?? {}),
-    away: teamState(away, options.awayLineup ?? autoLineup(away), validateTactics(options.awayTactics ?? DEFAULT_TACTICS), options.awayAI ?? true, options.initialEnergy ?? {}),
-    result: { homeGoals: 0, awayGoals: 0, homeStats: emptyStats(), awayStats: emptyStats(), events: [], seed: options.seed, momentumByMinute: [], ratings: {}, mvp: null }, decisions: [] };
-}
-export function pauseMatch(state: DetailedMatch): DetailedMatch {
-  return state.status === 'finished' ? state : { ...state, status: 'paused' };
-}
-export function resumeMatch(state: DetailedMatch): DetailedMatch {
-  return state.status === 'finished' ? state : { ...state, status: 'playing' };
-}
-function addEvent(state: DetailedMatch, event: Omit<DetailedEvent, 'id' | 'minute'>) {
-  const item: DetailedEvent = { ...event, id: `e${state.result.events.length + 1}`, minute: state.minute };
-  state.result.events.push(item);
-  // Decisões entre ticks pertencem ao instante atual, inclusive substituições no intervalo.
-  const point = state.result.momentumByMinute[state.minute - 1];
-  if (point) point.eventIds.push(item.id);
-}
-function applyCommandMutable(state: DetailedMatch, side: Side, command: MatchCommand) {
-  const team = state[side];
-  if (command.type === 'tactics') {
-    const tactics = validateTactics(command.tactics);
-    team.tactics = structuredClone(tactics);
-    addEvent(state, { teamId: team.id, type: 'tactics', tactics: structuredClone(tactics) });
-  } else {
-    const outgoing = team.players[command.outgoingId], incoming = team.players[command.incomingId];
-    if (team.substitutions >= 5) throw new Error('Limite de cinco substituições atingido.');
-    if (!outgoing || outgoing.status !== 'playing' || outgoing.slot === null || !incoming || incoming.status !== 'bench') throw new Error('Substituição inválida: jogador ausente, já substituído ou expulso.');
-    const slot = outgoing.slot;
-    const keeperSlot = FORMATIONS[team.tactics.formation][slot].position === 'GK';
-    if (keeperSlot !== (incoming.player.position === 'GK')) throw new Error('Substituição incompatível com a função de goleiro.');
-    outgoing.status = 'substituted'; outgoing.slot = null; outgoing.leftAt = state.minute;
-    incoming.status = 'playing'; incoming.slot = slot; incoming.enteredAt = state.minute;
-    incoming.energy = 100; // Regra deste motor: reserva entra com energia cheia.
-    team.lineup[slot] = incoming.player.id;
-    team.substitutions++;
-    addEvent(state, { teamId: team.id, type: 'substitution', playerId: outgoing.player.id, otherPlayerId: incoming.player.id });
-  }
-}
-export function applyMatchDecision(state: DetailedMatch, side: Side, command: MatchCommand): DetailedMatch {
-  if (side !== 'home' && side !== 'away') throw new Error('Lado inválido.');
-  if (state.status === 'finished') throw new Error('A partida já terminou.');
-  const next = structuredClone(state);
-  applyCommandMutable(next, side, command);
-  next.decisions.push({ minute: state.minute, side, command: structuredClone(command) });
-  return next;
-}
-export function pitchPlayers(team: LiveTeam): PitchPlayer[] {
-  return team.lineup.flatMap((id, index) => id ? [{ ...FORMATIONS[team.tactics.formation][index], id, energy: team.players[id].energy, rating: team.players[id].rating }] : []);
+function linkCurrentMinute(s: DetailedMatch, event: DetailedEvent) {
+  s.result.momentumByMinute[s.minute - 1]?.eventIds.push(event.id);
 }
 export function teamStrength(team: LiveTeam) {
-  const players = active(team), slots = FORMATIONS[team.tactics.formation];
-  const attr = (player: LivePlayer, key: keyof LivePlayer['player']['attributes']) => effectiveAttribute(player.player.attributes[key], player.energy, player.player.position === slots[player.slot!].position);
-  const sector = (test: (y: number) => boolean, key: keyof LivePlayer['player']['attributes']) => {
+  const slots = FORMATIONS[team.tactics.formation];
+  const sector = (test: (y: number) => boolean, attribute: 'passing' | 'finishing' | 'defending') => {
     const indices = slots.flatMap((slot, i) => slot.position !== 'GK' && test(slot.y) ? [i] : []);
-    // Divide pelo número previsto de funções: uma expulsão realmente deixa um espaço vazio.
-    return indices.reduce((sum, i) => sum + (team.lineup[i] ? attr(team.players[team.lineup[i]!], key) : 0), 0) / Math.max(1, indices.length);
+    return indices.reduce((sum, i) => sum + (team.lineup[i] ? effective(team.players[team.lineup[i]!], team)[attribute] : 0), 0) / Math.max(1, indices.length);
   };
-  const goalkeeper = players.find(player => slots[player.slot!].position === 'GK');
-  return { midfield: sector(y => y >= 35 && y < 78, 'passing'), defense: sector(y => y < 50, 'defending'), attack: sector(y => y >= 65, 'finishing'), keeper: goalkeeper ? attr(goalkeeper, 'goalkeeping') : 10, count: players.length };
+  const keeper = team.lineup[0] ? effective(team.players[team.lineup[0]!], team).goalkeeping : B.missingKeeper;
+  return { defense: sector(y => y < 50, 'defending'), midfield: sector(y => y >= 35 && y < 78, 'passing'),
+    // Conversion strength is NOT used for the number of attacks or chance quality.
+    attack: sector(y => y >= 65, 'finishing'), keeper, count: active(team).length,
+    movement: sector(y => y >= 65, 'passing'), buildUp: sector(y => y < 65, 'passing') };
 }
-function aiDecisions(state: DetailedMatch, side: Side) {
-  const team = state[side];
-  if (!team.ai) return;
-  const margin = side === 'home' ? state.result.homeGoals - state.result.awayGoals : state.result.awayGoals - state.result.homeGoals;
-  if (state.minute >= 75 && state.minute % 5 === 0) {
-    const mentality = margin > 0 ? 'defensive' : margin < 0 ? state.minute >= 85 ? 'ultraAttacking' : 'attacking' : 'balanced';
-    if (mentality !== team.tactics.mentality) applyCommandMutable(state, side, { type: 'tactics', tactics: { ...team.tactics, mentality } });
-  }
-  if (state.minute >= 55 && state.minute <= 85 && state.minute % 5 === 0 && team.substitutions < 5) {
-    const tired = active(team).filter(player => player.player.position !== 'GK').sort((a, b) => a.energy - b.energy || a.player.id.localeCompare(b.player.id));
-    for (const outgoing of tired) {
-      if (outgoing.energy > 77) break;
-      const candidates = Object.values(team.players).filter(player => player.status === 'bench' && player.player.position !== 'GK').sort((a, b) => Number(b.player.position === outgoing.player.position) - Number(a.player.position === outgoing.player.position) || b.player.overall - a.player.overall || a.player.id.localeCompare(b.player.id));
-      if (candidates[0]) { applyCommandMutable(state, side, { type: 'substitute', outgoingId: outgoing.player.id, incomingId: candidates[0].player.id }); break; }
-    }
-  }
+export function startDetailedMatch(home: Club, away: Club, options: MatchOptions): DetailedMatch {
+  if (options.simulationModel === 'legacy') return legacy.startDetailedMatch(home, away, options);
+  if (options.simulationModel !== undefined && options.simulationModel !== 'events-1') throw new Error('Modelo de simulação inválido.');
+  // Reuse only validated roster construction, not the legacy simulation loop.
+  const state = legacy.startDetailedMatch(home, away, options);
+  state.simulationModel = 'events-1'; state.result.simulationModel = 'events-1'; state.sequenceCount = 0;
+  state.endMinute = 90 + B.stoppageMin + Math.floor(randomStep(options.seed).value * B.stoppageRange);
+  state.home.tactics = validateTactics(options.homeTactics ?? DEFAULT_TACTICS);
+  state.away.tactics = validateTactics(options.awayTactics ?? DEFAULT_TACTICS);
+  for (const team of [state.home, state.away]) for (const p of Object.values(team.players)) p.actions = emptyPlayerActions();
+  state.result.context = { ...(options.competitionId ? { competitionId: options.competitionId } : {}),
+    homeStrength: strengthIndex(state.home), awayStrength: strengthIndex(state.away) };
+  for (const side of ['home', 'away'] as const) Object.assign(statsOf(state, side), { blockedShots: 0, offensiveRecoveries: 0 });
+  return state;
 }
-function updateRatings(state: DetailedMatch) {
-  const players = [...Object.values(state.home.players), ...Object.values(state.away.players)];
-  for (const player of players) {
-    player.rating = ratePlayer(player.actions, player.player.position);
-    if (player.enteredAt !== null) state.result.ratings[player.player.id] = player.rating;
+function strengthIndex(team: LiveTeam) {
+  const s = teamStrength(team); return Math.round((s.defense + s.midfield + s.attack + s.keeper) / 4 * 100) / 100;
+}
+export const pauseMatch = (s: DetailedMatch): DetailedMatch => s.status === 'finished' ? s : { ...s, status: 'paused' };
+export const resumeMatch = (s: DetailedMatch): DetailedMatch => s.status === 'finished' ? s : { ...s, status: 'playing' };
+export function pitchPlayers(team: LiveTeam): PitchPlayer[] {
+  return team.lineup.flatMap((id, i) => id ? [{ ...FORMATIONS[team.tactics.formation][i], id, energy: team.players[id].energy, rating: team.players[id].rating }] : []);
+}
+function command(s: DetailedMatch, side: Side, c: MatchCommand) {
+  const team = s[side];
+  if (c.type === 'tactics') {
+    team.tactics = validateTactics(c.tactics);
+    return emit(s, { type: 'tactics', teamId: team.id, tactics: { ...team.tactics }, description: 'Mudança tática.' });
   }
-  state.result.mvp = selectMvp(players.map(player => ({ id: player.player.id, position: player.player.position, actions: player.actions })));
+  const out = team.players[c.outgoingId], input = team.players[c.incomingId];
+  if (team.substitutions >= B.maxSubs) throw new Error('Limite de cinco substituições atingido.');
+  if (!out || out.status !== 'playing' || out.slot === null || !input || input.status !== 'bench') throw new Error('Substituição inválida: jogador ausente, já substituído ou expulso.');
+  const slot = out.slot;
+  if ((slot === 0) !== (input.player.position === 'GK')) throw new Error('Substituição incompatível com a função de goleiro.');
+  out.status = 'substituted'; out.slot = null; out.leftAt = s.minute;
+  input.status = 'playing'; input.slot = slot; input.enteredAt = s.minute; input.energy = 100;
+  team.lineup[slot] = input.player.id; team.substitutions++;
+  return emit(s, { type: 'substitution', teamId: team.id, playerId: out.player.id, otherPlayerId: input.player.id, description: 'Substituição.' });
+}
+export function applyMatchDecision(s: DetailedMatch, side: Side, c: MatchCommand): DetailedMatch {
+  if (s.simulationModel !== 'events-1') return legacy.applyMatchDecision(s, side, c);
+  if (side !== 'home' && side !== 'away') throw new Error('Lado inválido.');
+  if (s.status === 'finished') throw new Error('A partida já terminou.');
+  const next = structuredClone(s); linkCurrentMinute(next, command(next, side, c));
+  next.decisions.push({ minute: s.minute, side, command: structuredClone(c) });
+  updateRatings(next); return next;
+}
+function ai(s: DetailedMatch, side: Side, reactive = false) {
+  const team = s[side]; if (!team.ai || (!reactive && s.minute % B.aiInterval !== 0)) return;
+  const margin = side === 'home' ? s.result.homeGoals - s.result.awayGoals : s.result.awayGoals - s.result.homeGoals;
+  const stronger = strengthIndex(team) >= strengthIndex(s[opposite(side)]);
+  if (s.minute >= B.aiRiskMinute) {
+    const mentality = margin < 0 ? (s.minute >= B.aiAllInMinute ? 'ultraAttacking' : 'attacking') : margin > 0 ? 'defensive' : 'balanced';
+    const style = margin > 0 ? (stronger ? 'possession' : 'lowBlock') : team.tactics.style;
+    if (mentality !== team.tactics.mentality || style !== team.tactics.style) command(s, side, { type: 'tactics', tactics: { ...team.tactics, mentality, style } });
+  }
+  if (team.substitutions >= B.maxSubs) return;
+  const candidates = field(team).filter(p => p.energy <= B.criticalEnergy || (s.minute >= B.aiSubMinute && p.energy < B.aiSubEnergy) || (s.minute >= B.aiYellowRisk && p.actions.yellowCards > 0));
+  candidates.sort((a, b) => a.energy - b.energy || b.actions.yellowCards - a.actions.yellowCards || a.player.id.localeCompare(b.player.id));
+  const out = candidates[0]; if (!out) return;
+  const reserves = Object.values(team.players).filter(p => p.status === 'bench' && p.player.position !== 'GK');
+  reserves.sort((a, b) => Number(b.player.position === out.player.position) - Number(a.player.position === out.player.position) || b.player.overall - a.player.overall || a.player.id.localeCompare(b.player.id));
+  if (reserves[0]) command(s, side, { type: 'substitute', outgoingId: out.player.id, incomingId: reserves[0].player.id });
+}
+function updateRatings(s: DetailedMatch) {
+  const players = [...Object.values(s.home.players), ...Object.values(s.away.players)];
+  for (const p of players) {
+    p.rating = ratePlayer(p.actions, p.player.position);
+    if (p.actions.minutes > 0) s.result.ratings[p.player.id] = p.rating;
+  }
+  s.result.mvp = selectMvp(players.map(p => ({ id: p.player.id, position: p.player.position, actions: p.actions })));
+}
+// Clone mutable records only. Immutable player data and prior events are shared safely.
+function cloneStep(s: DetailedMatch): DetailedMatch {
+  const team = (t: LiveTeam): LiveTeam => ({ ...t, tactics: { ...t.tactics }, lineup: [...t.lineup], players: Object.fromEntries(Object.entries(t.players).map(([id, p]) => [id, { ...p, actions: { ...p.actions } }])) });
+  return { ...s, home: team(s.home), away: team(s.away), possession: s.possession ? { ...s.possession } : undefined,
+    result: { ...s.result, homeStats: { ...s.result.homeStats }, awayStats: { ...s.result.awayStats }, events: [...s.result.events], momentumByMinute: [...s.result.momentumByMinute], ratings: { ...s.result.ratings } }, decisions: [...s.decisions] };
 }
 export function stepMinute(state: DetailedMatch): DetailedMatch {
+  if (state.simulationModel !== 'events-1') return legacy.stepMinute(state);
   if (state.status === 'paused') return state;
   if (state.status === 'finished' || state.minute >= state.endMinute) throw new Error('A partida já terminou.');
-  const next = structuredClone(state);
-  next.minute++;
-  const rng = () => { const roll = randomStep(next.rngState); next.rngState = roll.state; return roll.value; };
-  const pick = (list: LivePlayer[]) => list[Math.min(list.length - 1, Math.floor(rng() * list.length))];
-  for (const side of ['home', 'away'] as const) aiDecisions(next, side);
-  const h = teamStrength(next.home), a = teamStrength(next.away);
-  const hm = tacticalModifiers(next.home.tactics), am = tacticalModifiers(next.away.tactics);
-  const possession = clamp(.5 + (h.midfield - a.midfield) / 260 + (hm.possession - am.possession) * .32 + (h.count - a.count) * .025 + (next.neutral ? 0 : .018), .15, .85);
-  const minuteShare = clamp(possession + (rng() - .5) * .18, .1, .9);
+  const s = cloneStep(state); s.minute++;
+  const rng = () => { const r = randomStep(s.rngState); s.rngState = r.state; return r.value; };
+  const pick = (list: LivePlayer[]): LivePlayer => list[Math.min(list.length - 1, Math.floor(rng() * list.length))];
   const danger: Record<Side, number> = { home: 0, away: 0 };
-  for (const side of ['home', 'away'] as const) {
-    const team = next[side], other = next[opponent(side)], stats = statsOf(next, side);
-    const ownStrength = side === 'home' ? h : a, otherStrength = side === 'home' ? a : h;
-    const modifiers = side === 'home' ? hm : am, otherModifiers = side === 'home' ? am : hm;
-    const share = side === 'home' ? minuteShare : 1 - minuteShare;
-    const playing = active(team), outfield = playing.filter(player => player.player.position !== 'GK');
-    stats.possessionUnits += share;
-    stats.possession = stats.possessionUnits / next.minute * 100;
-    const attempts = Math.max(0, Math.round((3 + rng() * 5) * modifiers.passes * share * 2 * ownStrength.count / 11));
-    const passingRate = clamp(.72 + (ownStrength.midfield - 60) / 280 + (modifiers.accuracy - 1) * .35 - (otherModifiers.pressure - 1) * .08, .45, .96);
-    for (let pass = 0; pass < attempts && outfield.length; pass++) {
-      const passer = pick(outfield);
-      passer.actions.passesAttempted++; stats.passesAttempted++;
-      if (rng() < passingRate) { passer.actions.passesCompleted++; stats.passesCompleted++; }
+  const time: Record<Side, number> = { home: 0, away: 0 };
+  for (const side of ['home', 'away'] as const) ai(s, side);
+  const played = { home: new Set(active(s.home)), away: new Set(active(s.away)) };
+  function turnover(side: Side, zone: Zone, sequenceId: string) {
+    emit(s, { type: 'turnover', teamId: s[side].id, sequenceId, zone, phase: 'progression', description: 'Perda de posse na progressão.' });
+    s.possession = { side: opposite(side), zone: zone === 'defensive' ? 'attacking' : zone === 'attacking' ? 'defensive' : 'midfield', transition: true };
+  }
+  function foul(side: Side, zone: Zone, sequenceId: string): boolean {
+    // A falta só existe como resultado da disputa/progressão com bola.
+    const defenders = field(s[opposite(side)]); if (!defenders.length) return false;
+    const mod = tacticalModifiers(s[opposite(side)].tactics);
+    if (rng() >= B.foulBase * mod.fouls * mod.pressure) return false;
+    const culprit = pick(defenders), st = statsOf(s, opposite(side));
+    st.fouls++; emit(s, { type: 'foul', teamId: s[opposite(side)].id, playerId: culprit.player.id, sequenceId, zone, phase: 'progression', description: 'Falta ao disputar a bola.' });
+    const roll = rng();
+    if (roll < B.directRedGivenFoul || (roll < B.yellowGivenFoul && culprit.actions.yellowCards > 0)) {
+      if (roll >= B.directRedGivenFoul) { culprit.actions.yellowCards++; st.yellowCards++; emit(s, { type: 'yellow', teamId: s[opposite(side)].id, playerId: culprit.player.id, sequenceId, zone, phase: 'progression', description: 'Segundo amarelo.' }); }
+      culprit.actions.redCards++; st.redCards++; s[opposite(side)].lineup[culprit.slot!] = null; culprit.slot = null; culprit.status = 'sentOff'; culprit.leftAt = s.minute;
+      emit(s, { type: 'red', teamId: s[opposite(side)].id, playerId: culprit.player.id, reason: roll < B.directRedGivenFoul ? 'directRed' : 'secondYellow', sequenceId, zone, phase: 'progression', description: 'Expulsão.' });
+      ai(s, opposite(side), true);
+    } else if (roll < B.yellowGivenFoul) {
+      culprit.actions.yellowCards++; st.yellowCards++; emit(s, { type: 'yellow', teamId: s[opposite(side)].id, playerId: culprit.player.id, sequenceId, zone, phase: 'progression', description: 'Cartão amarelo.' });
     }
-    stats.passAccuracy = stats.passesAttempted ? 100 * stats.passesCompleted / stats.passesAttempted : 0;
-    // Recuperações e erros são ações de jogadores, não bônus aleatórios na nota final.
-    if (outfield.length && rng() < .28 * otherModifiers.volume) {
-      const defender = pick(outfield), interception = rng() < .5;
-      if (interception) defender.actions.interceptions++; else defender.actions.tackles++;
-      addEvent(next, { teamId: team.id, playerId: defender.player.id, type: interception ? 'interception' : 'tackle' });
+    if (rng() < B.injuryGivenFoul && field(s[side]).length) {
+      const p = pick(field(s[side])); p.energy = Math.max(0, p.energy - B.injuryEnergyLoss);
+      emit(s, { type: 'injury', teamId: s[side].id, playerId: p.player.id, sequenceId, zone, phase: 'progression', description: 'Pancada leve reduz condição física; jogador continua apto.' });
+      ai(s, side, true);
     }
-    let error = false;
-    const defenders = active(other).filter(player => player.player.position === 'CB' || player.player.position === 'FB');
-    if (defenders.length && rng() < .016 * otherModifiers.exposure) {
-      const culprit = pick(defenders); culprit.actions.errors++; error = true;
-      addEvent(next, { teamId: other.id, playerId: culprit.player.id, type: 'error' });
+    s.possession = { side, zone: zone === 'defensive' ? 'midfield' : 'attacking', transition: false, restart: 'freeKick' };
+    return true;
+  }
+  for (let seq = 0; seq < B.sequencesPerMinute; seq++) {
+    for (const side of ['home', 'away'] as const) for (const p of active(s[side])) played[side].add(p);
+    s.sequenceCount = (s.sequenceCount ?? 0) + 1;
+    const sequenceId = `s${s.sequenceCount}`;
+    let side: Side;
+    if (s.possession) side = s.possession.side;
+    else {
+      const h = teamStrength(s.home), a = teamStrength(s.away), hm = tacticalModifiers(s.home.tactics), am = tacticalModifiers(s.away.tactics);
+      const probability = clamp(.5 + (h.midfield - a.midfield) / B.controlScale + (h.count - a.count) * B.playerCountControl + (hm.possession - am.possession) * B.possessionStyleWeight + (s.neutral ? 0 : B.homeControl), B.controlMin, B.controlMax);
+      side = rng() < probability ? 'home' : 'away';
     }
-    const attacks = Math.max(0, Math.round((rng() * 3 + .3) * share * 2 * modifiers.pressure));
-    danger[side] = share * 20 + attacks * 8;
-    const chance = clamp(.125 * Math.exp((ownStrength.attack - otherStrength.defense) / 110) * modifiers.volume * otherModifiers.exposure * (.6 + share * .8) * (ownStrength.count / 11) * (side === 'home' && !next.neutral ? 1.08 : 1), .015, .42);
-    if (outfield.length && rng() < chance) {
-      const attackers = outfield.filter(player => FORMATIONS[team.tactics.formation][player.slot!].y >= 60);
-      const shooter = pick(attackers.length ? attackers : outfield);
-      const quality = clamp((.035 + rng() * .18 + (ownStrength.attack - otherStrength.defense) / 1000 + (error ? .12 : 0)) * modifiers.quality, .015, .65);
-      // Fadiga/adequação já entram no setor que cria a qualidade: não descontar de novo.
-      const shotAttribute = shooter.player.attributes.finishing;
-      const goalProbability = clamp(quality * Math.exp((shotAttribute - otherStrength.keeper) / 180), .01, .7);
-      const roll = rng();
-      const goal = roll < goalProbability, onTarget = roll < Math.max(.34, goalProbability);
-      stats.shots++; stats.xg += goalProbability;
-      if (quality >= .23) stats.bigChances++;
-      if (onTarget) { stats.onTarget++; shooter.actions.shotsOnTarget++; }
-      else { stats.offTarget++; shooter.actions.shotsOffTarget++; }
-      if (!goal && quality >= .23) shooter.actions.bigChancesMissed++;
-      let assist: LivePlayer | undefined;
-      const creators = outfield.filter(player => player.player.id !== shooter.player.id);
-      if (creators.length && rng() < .72) { assist = pick(creators); assist.actions.keyPasses++; }
-      if (goal) {
-        if (side === 'home') next.result.homeGoals++; else next.result.awayGoals++;
-        shooter.actions.goals++;
-        if (assist) assist.actions.assists++;
-        for (const player of active(other)) player.actions.goalsConceded++;
-      } else if (onTarget) {
-        statsOf(next, opponent(side)).saves++;
-        const keeper = active(other).find(player => player.slot === 0);
-        if (keeper) { keeper.actions.saves++; if (goalProbability >= .18) keeper.actions.difficultSaves++; }
+    const team = s[side], other = s[opposite(side)];
+    if (!field(team).length) { s.possession = undefined; time[opposite(side)] += 1; continue; }
+    const mod = tacticalModifiers(team.tactics), rivalMod = tacticalModifiers(other.tactics);
+    let zone: Zone = s.possession?.zone ?? 'defensive';
+    const restart = s.possession?.restart;
+    const transition = s.possession?.transition ?? false;
+    const high = !restart && rng() < clamp(B.highRecoveryBase + (mod.pressure - 1) * B.highRecoveryPressure, B.highRecoveryMin, B.highRecoveryMax);
+    if (high) zone = 'attacking';
+    const recoverer = pick(field(team));
+    if (high) { recoverer.actions.interceptions++; statsOf(s, side).offensiveRecoveries!++; }
+    emit(s, { type: 'recovery', teamId: team.id, playerId: recoverer.player.id, sequenceId, zone, phase: restart ? 'restart' : 'recovery', description: restart ? 'Reinício com bola parada ou rebote.' : 'Controle da bola após disputa.' });
+    if (high) emit(s, { type: 'interception', teamId: team.id, playerId: recoverer.player.id, sequenceId, zone, phase: 'recovery', description: 'Recuperação no campo ofensivo.' });
+    danger[side] += B.momentumRecovery;
+    time[side] += 1;
+    let creator: LivePlayer | undefined;
+    let failed = false;
+    while (zone !== 'attacking') {
+      if (foul(side, zone, sequenceId)) { failed = true; break; }
+      const strength = teamStrength(team), rival = teamStrength(other);
+      const direct = team.tactics.style === 'longBall';
+      const passes = direct ? B.directPasses : B.passesPerStage + (['possession', 'tikiTaka'].includes(team.tactics.style) ? B.possessionExtraPasses : 0);
+      for (let i = 0; i < passes; i++) {
+        const list = field(team); if (!list.length) { failed = true; break; }
+        const passer = pick(list); creator = passer;
+        const passRate = clamp(B.passBase + (effective(passer, team).passing - B.attributeReference) / B.passScale + (mod.accuracy - 1) * B.passAccuracyWeight - (rivalMod.pressure - 1) * B.passPressureCost, B.passMin, B.passMax);
+        const completed = rng() < passRate;
+        time[side] += B.passDuration;
+        passer.actions.passesAttempted++; statsOf(s, side).passesAttempted++;
+        if (completed) { passer.actions.passesCompleted++; statsOf(s, side).passesCompleted++; }
+        emit(s, { type: 'pass', teamId: team.id, playerId: passer.player.id, completed, sequenceId, zone, phase: 'progression', description: completed ? 'Passe completo.' : 'Passe interceptado.' });
+        if (!completed) {
+          const defenders = field(other);
+          if (defenders.length) { const p = pick(defenders); p.actions.interceptions++; emit(s, { type: 'interception', teamId: other.id, playerId: p.player.id, sequenceId, zone: zone === 'defensive' ? 'attacking' : 'midfield', phase: 'recovery', description: 'Interceptação encerra a construção.' }); }
+          turnover(side, zone, sequenceId); failed = true; break;
+        }
       }
-      addEvent(next, { teamId: team.id, playerId: shooter.player.id, type: goal ? 'goal' : 'shot', quality: goalProbability, onTarget, ...(goal && assist ? { assistId: assist.player.id } : {}) });
-      danger[side] += 18 + goalProbability * 75 + (goal ? 20 : 0);
-      if (!goal && rng() < .25) { stats.corners++; addEvent(next, { teamId: team.id, type: 'corner' }); }
-    }
-    if (outfield.length && rng() < .14 * modifiers.fouls * (1.3 - share * .5)) {
-      const culprit = pick(outfield); stats.fouls++;
-      addEvent(next, { teamId: team.id, playerId: culprit.player.id, type: 'foul' });
-      const card = rng();
-      if (card < .035 || (card < .26 && culprit.actions.yellowCards >= 1)) {
-        if (card >= .035) { culprit.actions.yellowCards++; stats.yellowCards++; addEvent(next, { teamId: team.id, type: 'yellow', playerId: culprit.player.id }); }
-        culprit.actions.redCards++; stats.redCards++;
-        team.lineup[culprit.slot!] = null; culprit.slot = null; culprit.status = 'sentOff'; culprit.leftAt = next.minute;
-        addEvent(next, { teamId: team.id, type: 'red', playerId: culprit.player.id, reason: card < .035 ? 'directRed' : 'secondYellow' });
-      } else if (card < .26) {
-        culprit.actions.yellowCards++; stats.yellowCards++;
-        addEvent(next, { teamId: team.id, type: 'yellow', playerId: culprit.player.id });
+      if (failed) break;
+      const progression = clamp(B.progressionBase + (strength.midfield + strength.buildUp - rival.midfield - rival.defense) / B.progressionScale + (strength.count - rival.count) * B.numericalProgression - (direct ? 0 : (rivalMod.pressure - 1) * B.pressureCost), B.progressionMin, B.progressionMax);
+      if (rng() > progression) {
+        const p = field(other).length ? pick(field(other)) : undefined;
+        if (p) { p.actions.tackles++; emit(s, { type: 'tackle', teamId: other.id, playerId: p.player.id, sequenceId, zone: 'midfield', phase: 'recovery', description: 'Desarme interrompe a progressão.' }); }
+        turnover(side, zone, sequenceId); failed = true; break;
       }
+      zone = zone === 'defensive' && !direct ? 'midfield' : 'attacking';
+      emit(s, { type: 'progression', teamId: team.id, playerId: creator?.player.id ?? recoverer.player.id, sequenceId, zone, phase: 'progression', description: direct ? 'Ligação direta supera a primeira linha.' : 'Progressão para o setor seguinte.' });
+      danger[side] += B.momentumProgression;
     }
-    // A lista no início do minuto inclui quem saiu por cartão durante este passo.
-    for (const player of playing) {
-      player.actions.minutes++;
-      const usage = (.25 + (100 - player.player.attributes.stamina) * .003) * modifiers.stamina * (player.player.position === 'GK' ? .4 : 1);
-      player.energy = Math.max(0, player.energy - usage);
+    if (failed) continue;
+    if (foul(side, zone, sequenceId)) continue;
+    // Quantity uses passing/build-up/movement, NEVER finishing or club reputation.
+    const own = teamStrength(team), rival = teamStrength(other);
+    let volume = B.chanceBase * mod.volume * clamp(1 + (own.midfield + own.buildUp - rival.midfield - rival.defense) / B.creationScale, B.creationMin, B.creationMax);
+    if (team.tactics.style === 'counter') volume *= B.counterVolume;
+    if (team.tactics.mentality === 'ultraDefensive') volume *= B.ultraDefensiveVolume;
+    if (restart === 'corner' || restart === 'rebound' || restart === 'freeKick') volume = B.setPieceVolume * mod.volume;
+    // Available supporting runners matter independently of attributes; no extra fatigue penalty.
+    volume *= (own.count / 11) ** B.numericalCreationExponent;
+    if (rng() >= volume) { s.possession = undefined; continue; }
+    const shooters = field(team).filter(p => FORMATIONS[team.tactics.formation][p.slot!].y >= 65);
+    const shooter = pick(shooters.length ? shooters : field(team));
+    const isCounter = transition && (team.tactics.style === 'counter' || rivalMod.exposure > B.counterExposureThreshold);
+    const attackType = restart === 'rebound' ? 'rebound' : restart ? 'setPiece' : isCounter ? 'counter' : 'positional';
+    let quality = B.qualityBase + rng() * B.qualityRange + (own.movement - rival.defense) / B.qualityDefenseScale;
+    quality *= mod.quality * rivalMod.exposure;
+    if (isCounter) quality += B.counterQuality + Math.max(0, rivalMod.exposure - 1) * B.counterSpaceBonus + (team.tactics.style === 'counter' ? B.specialistCounterBonus : 0);
+    if (attackType === 'setPiece') quality += B.setPieceQuality;
+    if (['possession', 'tikiTaka'].includes(team.tactics.style) && other.tactics.style === 'lowBlock') quality *= B.lowBlockQuality;
+    quality = clamp(quality, B.minXg, B.maxXg);
+    const st = statsOf(s, side); st.shots++; st.xg += quality;
+    if (quality >= B.bigChanceXg) st.bigChances++;
+    // Effective finishing/keeper each enter conversion once; xG remains chance quality.
+    const conversion = clamp(quality * Math.exp((effective(shooter, team).finishing - rival.keeper) / B.conversionScale), B.conversionMin, B.conversionMax);
+    const goalRoll = rng(), blockProbability = clamp(B.blockBase + (rival.defense - own.movement) / B.blockDefenseScale, B.blockMin, B.blockMax);
+    const goal = goalRoll < conversion;
+    const blocked = !goal && goalRoll < conversion + blockProbability;
+    const onTarget = goal || (!blocked && goalRoll < conversion + blockProbability + B.targetBase * (1 - conversion - blockProbability));
+    const outcome = goal ? 'goal' : blocked ? 'blocked' : onTarget ? 'save' : 'offTarget';
+    if (onTarget) { st.onTarget++; shooter.actions.shotsOnTarget++; }
+    else if (blocked) st.blockedShots!++;
+    else { st.offTarget++; shooter.actions.shotsOffTarget++; }
+    if (!goal && quality >= B.bigChanceXg) shooter.actions.bigChancesMissed++;
+    if (creator?.player.id === shooter.player.id || !creator || creator.status !== 'playing') creator = field(team).find(p => p.player.id !== shooter.player.id);
+    if (creator) {
+      creator.actions.keyPasses++;
+      creator.actions.xgCreated = (creator.actions.xgCreated ?? 0) + quality;
+      creator.actions.passesAttempted++; creator.actions.passesCompleted++;
+      st.passesAttempted++; st.passesCompleted++;
+      emit(s, { type: 'pass', teamId: team.id, playerId: creator.player.id, completed: true, sequenceId, zone: 'attacking', phase: 'creation', description: 'Passe decisivo cria a finalização.' });
     }
+    if (goal) {
+      if (side === 'home') s.result.homeGoals++; else s.result.awayGoals++;
+      shooter.actions.goals++; shooter.actions.xgConverted = (shooter.actions.xgConverted ?? 0) + quality; if (creator) creator.actions.assists++;
+      for (const p of active(other)) p.actions.goalsConceded++;
+    } else if (onTarget) {
+      statsOf(s, opposite(side)).saves++;
+      const keeper = other.lineup[0] ? other.players[other.lineup[0]] : undefined;
+      if (keeper) { keeper.actions.saves++; if (quality >= B.difficultSaveXg) keeper.actions.difficultSaves++; }
+    }
+    emit(s, { type: goal ? 'goal' : 'shot', teamId: team.id, playerId: shooter.player.id, ...(goal && creator ? { assistId: creator.player.id } : {}), quality, onTarget, outcome, sequenceId, zone: 'attacking', phase: 'finish', attackType,
+      description: goal ? 'Gol após finalização.' : blocked ? 'Finalização bloqueada.' : onTarget ? 'Defesa do goleiro.' : 'Finalização para fora.' });
+    danger[side] += B.momentumShot + quality * B.momentumXg;
+    s.possession = undefined;
+    if (!goal && (blocked || onTarget)) {
+      const restartRoll = rng();
+      if (restartRoll < (blocked ? B.cornerFromBlock : B.cornerFromSave)) {
+        st.corners++; emit(s, { type: 'corner', teamId: team.id, sequenceId, zone: 'attacking', phase: 'restart', description: 'Desvio cede escanteio.' });
+        s.possession = { side, zone: 'attacking', transition: false, restart: 'corner' };
+      } else if (onTarget && restartRoll < B.cornerFromSave + B.reboundFromSave) s.possession = { side, zone: 'attacking', transition: false, restart: 'rebound' };
+    }
+    if (goal) { ai(s, 'home', true); ai(s, 'away', true); }
   }
   for (const side of ['home', 'away'] as const) {
-    const conceded = side === 'home' ? next.result.awayGoals : next.result.homeGoals;
-    if (!conceded) for (const player of active(next[side])) player.actions.cleanSheetMinutes++;
+    const st = statsOf(s, side), mod = tacticalModifiers(s[side].tactics);
+    st.possessionUnits += time[side] / Math.max(1, time.home + time.away);
+    st.possession = st.possessionUnits / s.minute * 100;
+    st.passAccuracy = st.passesAttempted ? st.passesCompleted / st.passesAttempted * 100 : 0;
+    for (const p of played[side]) {
+      // Each participant is counted once, including reactive entrants; exited players retain their minute.
+      p.actions.minutes++;
+      const use = (B.staminaBase + (100 - p.player.attributes.stamina) * B.staminaAttributeCost) * mod.stamina * (p.player.position === 'GK' ? B.keeperUsage : 1);
+      p.energy = Math.max(0, p.energy - use);
+      if (p.actions.goalsConceded === 0) p.actions.cleanSheetMinutes++;
+    }
   }
-  // Momentum deriva apenas de posse/território/ataques/chances deste passo; não sorteia placar.
-  next.result.momentumByMinute.push({ minute: next.minute, value: Math.round(clamp(danger.home - danger.away, -100, 100)) || 0, eventIds: next.result.events.filter(event => event.minute === next.minute).map(event => event.id) });
-  updateRatings(next);
-  if (next.minute === next.endMinute) {
-    next.status = 'finished';
-    next.result.homeStats.xg = Math.round(next.result.homeStats.xg * 1000) / 1000;
-    next.result.awayStats.xg = Math.round(next.result.awayStats.xg * 1000) / 1000;
+  s.result.momentumByMinute.push({ minute: s.minute, value: Math.round(clamp(danger.home - danger.away, -100, 100)) || 0,
+    eventIds: s.result.events.filter(e => e.minute === s.minute).map(e => e.id) });
+  updateRatings(s);
+  if (s.minute === s.endMinute) {
+    s.status = 'finished';
+    s.result.homeStats.xg = Math.round(s.result.homeStats.xg * 1000) / 1000;
+    s.result.awayStats.xg = Math.round(s.result.awayStats.xg * 1000) / 1000;
   }
-  return next;
+  return s;
 }
-export function finishDetailedMatch(state: DetailedMatch): DetailedMatch {
-  state = resumeMatch(state);
-  while (state.status !== 'finished') state = stepMinute(state);
-  return state;
+export function finishDetailedMatch(s: DetailedMatch): DetailedMatch {
+  s = resumeMatch(s); while (s.status !== 'finished') s = stepMinute(s); return s;
 }

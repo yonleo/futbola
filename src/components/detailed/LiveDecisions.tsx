@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { DetailedMatch, LivePlayer, MatchCommand } from '../../domain/detailedTypes';
-import { FORMATIONS, type PlayStyle, type TacticalMentality } from '../../domain/tactics';
+import { FORMATIONS, MENTALITY_TRADEOFFS, STYLE_TRADEOFFS } from '../../domain/tactics';
 import { POSITIONS } from '../../domain/types';
 import RetroPanel from '../layout/RetroPanel';
 import TacticsControls from './TacticsControls';
@@ -16,22 +16,8 @@ export interface LiveDecisionsProps {
 
 const rating = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const playerOption = (live: LivePlayer) => `${live.player.name} · ${POSITIONS[live.player.position]} · energia ${Math.round(live.energy)}% · ${live.actions.minutes > 0 ? `nota ${rating.format(live.rating)}` : 'sem nota'}`;
-const mentalityHints: Record<TacticalMentality, string> = {
-  ultraDefensive: 'Fecha espaços e poupa energia, mas reduz a pressão e a presença no ataque.',
-  defensive: 'Protege a defesa com menor desgaste, cedendo iniciativa e criação ofensiva.',
-  balanced: 'Mantém uma postura intermediária, sem reforçar especialmente ataque ou proteção.',
-  attacking: 'Busca mais chances e pressão, com maior desgaste e espaços para o adversário.',
-  ultraAttacking: 'Força a criação ofensiva; deixa mais espaços atrás e exige mais energia e cuidado nos passes.',
-};
-const styleHints: Record<PlayStyle, string> = {
-  possession: 'Favorece circulação e precisão dos passes, trocando volume de chances por controle da bola e algum desgaste extra.',
-  tikiTaka: 'Prioriza muitas trocas curtas e chances mais trabalhadas; cria com menos frequência e cobra mais energia.',
-  counter: 'Cede a bola para buscar chances mais claras, com menos passes e maior gasto nas transições.',
-  buildUp: 'Apoia a saída com passes mais seguros e ataque paciente, sem acelerar tanto o volume de chances.',
-  longBall: 'Acelera a chegada ao ataque, mas perde precisão nos passes e na qualidade das chances, além de ceder espaços.',
-  highPress: 'Pressiona e cria mais, ao custo de energia, faltas e espaços se o adversário escapar.',
-  lowBlock: 'Protege espaços e economiza energia, mas abre mão de posse, pressão e volume de ataque.',
-};
+const mentalityHints = MENTALITY_TRADEOFFS;
+const styleHints = STYLE_TRADEOFFS;
 
 function RatingBadge({ player }: { player: LivePlayer }) {
   if (player.actions.minutes === 0) return <span className="rating-badge rating-unrated" aria-label="Sem nota: ainda sem minutos jogados">—</span>;

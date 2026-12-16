@@ -84,7 +84,7 @@ test('detailed: estatísticas, eventos, momentum e notas conciliam ao final', ()
       assert.equal(shots.length, stats.shots);
       assert.equal(events.filter(event => event.type === 'goal').length, goals);
       assert.equal(shots.filter(event => event.onTarget).length, stats.onTarget);
-      assert.equal(stats.shots, stats.offTarget + stats.onTarget);
+      assert.equal(stats.shots, stats.offTarget + stats.onTarget + (stats.blockedShots ?? 0));
       assert.equal(stats.saves, (side === 'home' ? r.awayStats.onTarget - r.awayGoals : r.homeStats.onTarget - r.homeGoals));
       assert.equal(events.filter(event => event.type === 'yellow').length, stats.yellowCards);
       assert.equal(events.filter(event => event.type === 'red').length, stats.redCards);

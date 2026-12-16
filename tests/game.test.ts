@@ -11,7 +11,9 @@ import { encodeDetailedSave, decodeDetailedSave } from '../src/domain/detailedSa
 
 test('detailed-1: rodada completa reproduzível, save versionado e classificação conciliada', () => {
   const career = migrateCareer(initial());
+  assert.equal(career.simulationModel, 'events-1');
   const a = commitRound(career, finishRound(startRound(career)));
+  assert(Object.values(a.results).every(result => result.simulationModel === 'events-1' && result.context?.competitionId === career.origin.competition.id));
   const b = commitRound(career, finishRound(startRound(career)));
   assert.deepEqual(a, b);
   const table = detailedStandings(a);

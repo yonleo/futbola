@@ -144,7 +144,7 @@ export function useCareerController(dataset: Dataset) {
   }
   function migrate() {
     if (!state.career || state.detailed || isActive || state.busy) return;
-    if (window.confirm('Ativar o motor detalhado nesta carreira? O histórico será preservado, mas os novos saves serão v2, sem conversão de volta. Exporte antes um backup clássico se quiser mantê-lo.')) dispatch({ type: 'migrate' });
+    if (window.confirm('Ativar o motor detalhado de eventos por setores nesta carreira? O histórico será preservado; as próximas partidas usarão events-1 e os novos saves serão v2, sem conversão de volta. Exporte antes um backup clássico se quiser mantê-lo.')) dispatch({ type: 'migrate' });
   }
   function newCareer() {
     if (isActive || state.busy || !window.confirm(state.dirty ? 'Abandonar a carreira? Há progresso não exportado.' : 'Sair desta carreira e escolher outro clube?')) return;

@@ -12,7 +12,7 @@ export function migrateCareer(career: Career): DetailedCareer {
   const players: Record<string, PlayerCareerRecord> = {};
   for (const club of career.clubs) for (const player of club.players) players[player.id] = { energy: 100, goals: 0, assists: 0, yellowCards: 0, redCards: 0, suspendedGames: 0, yellowCycle: 0 };
   for (const fixture of career.fixtures) for (const event of fixture.result?.events ?? []) if (event.type === 'goal') players[event.playerId].goals++;
-  return { schemaVersion: 2, engineVersion: 'detailed-1', origin: structuredClone(career), round: career.round, results: {}, players, tactics: { ...DEFAULT_TACTICS, mentality: career.mentality } };
+  return { schemaVersion: 2, engineVersion: 'detailed-1', simulationModel: 'events-1', origin: structuredClone(career), round: career.round, results: {}, players, tactics: { ...DEFAULT_TACTICS, mentality: career.mentality } };
 }
 function eligibleClub(club: Club, career: DetailedCareer): Club {
   return { ...club, players: club.players.filter(player => career.players[player.id].suspendedGames === 0) };
@@ -30,7 +30,7 @@ export function startRound(career: DetailedCareer): DetailedRound {
       const originalLineup = career.lineup ?? career.origin.lineup;
       const ownLineup = (club: Club) => originalLineup.every(id => club.players.some(player => player.id === id)) ? [...originalLineup] : autoLineup(club);
       return { fixtureId: fixture.id, state: startDetailedMatch(home, away, {
-        seed: hash(`${career.origin.seed}:${fixture.id}`), initialEnergy: energy,
+        seed: hash(`${career.origin.seed}:${fixture.id}`), initialEnergy: energy, simulationModel: career.simulationModel ?? 'legacy', competitionId: career.origin.competition.id,
         homeLineup: ownHome ? ownLineup(home) : autoLineup(home), awayLineup: ownAway ? ownLineup(away) : autoLineup(away),
         homeTactics: ownHome ? career.tactics : DEFAULT_TACTICS, awayTactics: ownAway ? career.tactics : DEFAULT_TACTICS,
         homeAI: !ownHome, awayAI: !ownAway,

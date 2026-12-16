@@ -1,5 +1,9 @@
 # Motor detailed-1 — domínio puro
 
+## Atualização — 16/12/2026
+
+O documento abaixo registra o perfil inicial detailed-1. O modelo causal `events-1` foi adicionado depois, com parâmetros centralizados, cadeias de posse/setores, bloqueios, recuperações ofensivas e save compacto. Leia `docs/motor-eventos-setores.md` para o comportamento novo. `legacyMatchEngine.ts` preserva o algoritmo anterior; saves sem `simulationModel` continuam nele. Novas ativações explícitas usam events-1, sem converter históricos antigos.
+
 ## Escopo e compatibilidade
 
 Pedido de 15/12/2026: táticas reais, substituições, fadiga, estatísticas detalhadas, fluxo por minuto e notas de ações. O motor é TypeScript puro, sem React/DOM, tempo de parede, Math.random ou efeitos de arquivo. As fórmulas são heurísticas originais/provisórias, não o algoritmo oficial de SofaScore, avaliações reais dos atletas ou calibração final de futebol.
