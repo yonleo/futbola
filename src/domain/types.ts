@@ -16,6 +16,13 @@ export interface Club {
 export interface Competition {
   id: string; name: string; tier: number; promotionSlots: number; relegationSlots: number; clubIds: string[];
   season: number; selection: string; doubleRound: boolean;
+  // Optional calendar-1 metadata; absence preserves the historical league contract.
+  format?: 'league' | 'cup' | 'group-knockout';
+  scope?: 'club' | 'national-team';
+  schedule?: { dates?: string[]; startDate?: string; intervalDays?: number };
+  tieBreakers?: ('points' | 'wins' | 'goalDifference' | 'goalsFor' | 'clubId')[];
+  prizeByPosition?: number[];
+  cup?: { legs: 1 | 2; finalLegs?: 1 | 2; advancePrize?: number; titlePrize?: number };
 }
 export interface HumanManager { id: string; name: string; clubId: string }
 export interface ModernDataset {
@@ -54,7 +61,7 @@ export interface MatchState {
   // xG permanece sem arredondar até o término, para preservar mvp-1.
   readonly result: MatchResult;
 }
-export interface Fixture { competitionId?: string; id: string; round: number; homeId: string; awayId: string; result: MatchResult | null }
+export interface Fixture { competitionId?: string; date?: string; stage?: string; id: string; round: number; homeId: string; awayId: string; result: MatchResult | null }
 export interface Career {
   competitions?: Competition[]; humanManagers?: HumanManager[];
   schemaVersion: 1; engineVersion: 'mvp-1'; seed: number; source: Dataset['source']; competition: Dataset['competition'];

@@ -52,11 +52,12 @@ test('React: pesquisa, escalação, download/upload determinístico e 38 rodadas
   await page.locator('input[name="club"]').check();
   await page.getByRole('button', { name: 'Iniciar carreira' }).click();
   await expect(page.locator('.career-heading')).toContainText(clubName);
-  const modern = await exportCareer<DetailedCareer>(page);
+  const modern = await exportCareer<import('../../src/domain/calendarTypes').CalendarCareer>(page);
   expect(modern.engineVersion).toBe('detailed-1');
   expect(modern.simulationModel).toBe('attributes-1');
-  expect(modern.schemaVersion).toBe(3);
-  expect(modern.origin.clubs.find(club => club.id === modern.origin.managedClubId)?.name).toBe(clubName);
+  expect(modern.schemaVersion).toBe(4);
+  expect(modern.architectureVersion).toBe('calendar-1');
+  expect(modern.origin.clubs.find(club => club.id === modern.humanManagers[0].clubId)?.name).toBe(clubName);
   expect(modern.management).toBeDefined();
   expect(modern.attributeDevelopment).toBeDefined();
   await loadLegacyCareer(page, { clubName, replaceCurrent: true });

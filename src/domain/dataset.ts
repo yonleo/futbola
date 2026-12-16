@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import type { ModernDataset } from './types';
+import { isValidDate } from './dates';
+import { buildCompetitionPlan } from './competitions';
 
 // Pure contracts: no fetch, filesystem, clocks, career creation or mutation of inputs.
 export const DATA_LIMITS = {
@@ -38,6 +40,19 @@ const competitionSchema = z.object({
   doubleRound: z.boolean(), tier: z.number().int().min(1).max(100),
   promotionSlots: z.number().int().min(0), relegationSlots: z.number().int().min(0),
   clubIds: z.array(id).min(2).max(32),
+  format: z.enum(['league', 'cup', 'group-knockout']).optional(),
+  scope: z.enum(['club', 'national-team']).optional(),
+  schedule: z.object({
+    dates: z.array(z.string().refine(isValidDate, 'Data inválida.')).min(1).max(128).optional(),
+    startDate: z.string().refine(isValidDate, 'Data inválida.').optional(),
+    intervalDays: z.number().int().min(1).max(366).optional(),
+  }).strict().refine(value => !value.dates || (value.startDate === undefined && value.intervalDays === undefined), 'Use datas explícitas ou início/intervalo.').optional(),
+  tieBreakers: z.array(z.enum(['points', 'wins', 'goalDifference', 'goalsFor', 'clubId'])).min(1).max(5)
+    .refine(value => new Set(value).size === value.length, 'Critério repetido.').optional(),
+  prizeByPosition: z.array(z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)).max(32).optional(),
+  cup: z.object({ legs: z.union([z.literal(1), z.literal(2)]), finalLegs: z.union([z.literal(1), z.literal(2)]).optional(),
+    advancePrize: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(), titlePrize: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  }).strict().optional(),
 }).strict();
 const sourceSchema = z.object({
   name: z.string().trim().min(1).max(100), version: z.string().trim().min(1).max(40), importedAt: z.iso.datetime(),
@@ -76,6 +91,7 @@ export const dataPackageSchema = z.object({
   if (playerCount > DATA_LIMITS.players) add(['clubs'], 'Limite de jogadores excedido.');
   if (data.source.selectedClubCount !== data.clubs.length || data.source.selectedPlayerCount !== playerCount) add(['source'], 'Contagens da fonte não correspondem ao pacote.');
   const memberships = new Set<string>();
+  const membershipCompetitions = new Map<string, typeof data.competitions>();
   data.competitions.forEach((competition, c) => {
     register(competition.id, ['competitions', c, 'id']);
     const ids = new Set(competition.clubIds);
@@ -86,12 +102,24 @@ export const dataPackageSchema = z.object({
     if (ids.size !== competition.clubIds.length) add(['competitions', c, 'clubIds'], 'Clube repetido na competição.');
     competition.clubIds.forEach((clubId, i) => {
       if (!clubs.has(clubId)) add(['competitions', c, 'clubIds', i], 'Clube da competição não encontrado neste pacote.');
-      if (memberships.has(clubId)) add(['competitions', c, 'clubIds', i], 'Clube em mais de uma competição ativa não é suportado.');
+      const previous = membershipCompetitions.get(clubId) ?? [];
+      if (previous.length && (!competition.format || previous.some(item => !item.format) || (competition.format === 'league' && previous.some(item => item.format === 'league')))) add(['competitions', c, 'clubIds', i], 'Clube em mais de uma competição ativa exige formatos explícitos e ligas disjuntas.');
+      membershipCompetitions.set(clubId, [...previous, competition]);
       memberships.add(clubId);
     });
     if (competition.promotionSlots + competition.relegationSlots > ids.size) add(['competitions', c], 'Faixas de acesso/rebaixamento excedem o número de clubes.');
+    if (competition.format === 'cup' && (!competition.cup || competition.promotionSlots || competition.relegationSlots)) add(['competitions', c], 'Copa exige regulamento e não possui acesso/rebaixamento.');
+    if (competition.format !== 'cup' && competition.cup) add(['competitions', c, 'cup'], 'Regulamento de copa exige formato cup.');
+    if (competition.prizeByPosition && competition.prizeByPosition.length > ids.size) add(['competitions', c, 'prizeByPosition'], 'Premiações excedem os participantes.');
   });
   if ([...clubs].some(clubId => !memberships.has(clubId))) add(['competitions'], 'Todo clube deve participar de uma competição.');
+  // Old packages keep their exact shape and historical disjoint validation. Future
+  // formats remain data contracts only; the playable API rejects them explicitly.
+  const playable = data.competitions.filter(c => (c.format || c.schedule || c.tieBreakers || c.prizeByPosition) && c.format !== 'group-knockout' && (c.scope ?? 'club') === 'club');
+  for (const year of new Set(playable.map(c => c.season))) {
+    try { buildCompetitionPlan(playable.filter(c => c.season === year), year, `${year}-01-01`, `${year}-12-31`, 0); }
+    catch (error) { add(['competitions'], error instanceof Error ? error.message : 'Calendário inválido.'); }
+  }
 });
 // URL paths are intentionally unencoded and relative to public/dados, not to the app root.
 export const packagePathSchema = z.string().max(240).regex(/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*\.json$/)

@@ -16,8 +16,8 @@ const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
 const forceHelp = 'Atributos gerados para a simulação deste MVP; não representam uma avaliação real dos jogadores.';
 const potentialHelp = 'Potencial informado no banco Brasfoot Next 2027; não é a força atual do jogador.';
 
-export default function SquadTacticsScreen({ career, onChange, locked, detailed, onTactics, onTrainingFocus }: {
-  onTrainingFocus?: (focus: TrainingFocus) => void; detailed?: DetailedCareer | null; onTactics?: (tactics: Tactics) => void; career: Career; onChange: (career: Career) => void; locked: boolean;
+export default function SquadTacticsScreen({ career, onChange, locked, detailed, onTactics, onTrainingFocus, nextCompetitionName }: {
+  nextCompetitionName?: string; onTrainingFocus?: (focus: TrainingFocus) => void; detailed?: DetailedCareer | null; onTactics?: (tactics: Tactics) => void; career: Career; onChange: (career: Career) => void; locked: boolean;
 }) {
   const [selectedId, setSelectedId] = useState('');
   const overall = (player: Player) => detailed?.simulationModel === 'attributes-1' ? playerOverall(player) : player.overall;
@@ -38,6 +38,7 @@ export default function SquadTacticsScreen({ career, onChange, locked, detailed,
   }
   return <div className="squad-layout">
     <RetroPanel title={`Escalação ${detailed?.tactics.formation ?? '4-3-3'}`} className="lineup-section">
+      {nextCompetitionName && <p className="table-help">Suspensões para o próximo torneio: {nextCompetitionName}.</p>}
       <fieldset disabled={locked} className="lineup-fields">
         <legend className="sr-only">Titulares e tática</legend>
         {slots.map((position, index) => {

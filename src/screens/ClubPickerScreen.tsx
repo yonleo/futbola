@@ -17,7 +17,7 @@ export default function ClubPickerScreen({ clubs, busy, onStart, headingRef }: {
   return <section className="club-picker" aria-labelledby="main-heading">
     <h1 id="main-heading" ref={headingRef} tabIndex={-1}>Escolha seu clube</h1>
     <RetroPanel title="Nova carreira">
-      <p className="intro-note">{clubs.length} clubes nos pacotes carregados. A base padrão é uma liga de teste, não a Série A oficial.</p><p className="muted">Modo solo: atributos individuais, gestão e partidas detalhadas ao vivo já ativos.</p>
+      <p className="intro-note">{clubs.length} clubes nos pacotes carregados. A base padrão é uma liga de teste, não a Série A oficial.</p><p className="muted">Modo solo: calendário diário, atributos individuais, gestão e partidas detalhadas ao vivo.</p>
       <label htmlFor="club-search">Pesquisar clube</label>
       <input id="club-search" type="search" value={search} onChange={event => setSearch(event.target.value)} autoComplete="off" disabled={busy} />
       <fieldset className="club-grid" disabled={busy}>

@@ -11,8 +11,8 @@ import LiveMatchStats from '../components/detailed/LiveMatchStats';
 import LiveEventFeed from '../components/detailed/LiveEventFeed';
 import MomentumChart from '../components/MomentumChart';
 
-export default function DetailedLiveRoundScreen({ career, detailed, session, lastRound, paused, speed, onSpeed, onClub, onStart, onPause, onResume, onStep, onFinish, onDecision, lineupError }: {
-  career: Career; detailed: DetailedCareer; session: DetailedRound | null; lastRound: DetailedRound | null;
+export default function DetailedLiveRoundScreen({ career, detailed, session, lastRound, paused, speed, onSpeed, onClub, onStart, onPause, onResume, onStep, onFinish, onDecision, lineupError, calendarDate, canStartCalendarMatchday }: {
+  calendarDate?: string; canStartCalendarMatchday?: boolean; career: Career; detailed: DetailedCareer; session: DetailedRound | null; lastRound: DetailedRound | null;
   paused: boolean; speed: '1' | '2' | '4' | '8'; onSpeed: (speed: '1' | '2' | '4' | '8') => void; onClub: () => void; lineupError: string | null;
   onStart: () => void; onPause: () => void; onResume: () => void; onStep: () => void; onFinish: () => void; onDecision: (command: MatchCommand) => void;
 }) {
@@ -26,15 +26,16 @@ export default function DetailedLiveRoundScreen({ career, detailed, session, las
   const name = (id: string) => career.clubs.find(club => club.id === id)?.name ?? id;
   const playerName = (id: string) => career.clubs.flatMap(club => club.players).find(player => player.id === id)?.name ?? id;
   const closed = !session;
+  const canStart = calendarDate ? !!canStartCalendarMatchday : career.fixtures.some(f => f.round === career.round);
   const summaryRound = round?.round ?? career.round - 1;
-  const finals = career.fixtures.filter(fixture => fixture.round === summaryRound && fixture.result);
+  const finals = career.fixtures.filter(fixture => (calendarDate ? round?.matches.some(match => match.fixtureId === fixture.id) : fixture.round === summaryRound) && fixture.result);
   const last = finals.find(fixture => [fixture.homeId, fixture.awayId].includes(career.managedClubId));
   const result = match?.result ?? (last ? detailed.results[last.id] : undefined);
   const ratings = match ? [match.home, match.away].flatMap(team => Object.values(team.players).map(player => ({ id: player.player.id, name: player.player.name, team: name(team.id), rating: player.enteredAt === null ? null : player.rating })))
     : Object.entries(result?.ratings ?? {}).map(([id, rating]) => ({ id, name: playerName(id), team: name(career.clubs.find(club => club.players.some(player => player.id === id))!.id), rating }));
   const postGame = <RetroPanel title="Resumo da rodada" className="post-round-summary">
     {result?.mvp && <p className="match-mvp"><strong>MVP:</strong> {playerName(result.mvp.playerId)} · nota {result.mvp.rating.toFixed(1)}</p>}
-    <div className="screen-actions"><button type="button" className="primary" onClick={onClub}>Voltar ao Clube</button>{career.fixtures.some(f => f.round === career.round) && <button type="button" onClick={() => {setTab('match');onStart();}} disabled={!!lineupError}>Acompanhar próxima rodada</button>}</div>
+    <div className="screen-actions"><button type="button" className="primary" onClick={onClub}>Voltar ao Clube</button>{canStart && <button type="button" onClick={() => {setTab('match');onStart();}} disabled={!!lineupError}>Acompanhar próxima rodada</button>}</div>
     <details open><summary>Notas de todos os jogadores</summary><h3>Notas dos jogadores</h3><RetroTable caption="Notas finais; quem não jogou aparece sem nota" rows={ratings} rowKey={row => row.id} className="final-ratings" columns={[
       { key: 'name', label: 'Jogador', value: row => row.name }, { key: 'team', label: 'Clube', value: row => row.team },
       { key: 'rating', label: 'Nota', numeric: true, value: row => row.rating ?? -1, render: row => row.rating === null ? 'Não jogou' : row.rating.toFixed(1) },
@@ -43,7 +44,7 @@ export default function DetailedLiveRoundScreen({ career, detailed, session, las
   </RetroPanel>;
 
   if (!round || !match) return <div className="live-round-center"><RetroPanel title="Rodada ao vivo">
-    {career.fixtures.some(f => f.round === career.round) ? <><p>Campo, decisões e classificação ao vivo no motor detalhado.</p><button type="button" className="primary" onClick={onStart} disabled={!!lineupError}>Iniciar ao vivo</button>{lineupError && <p className="error">{lineupError}</p>}</> : <p>Temporada encerrada.</p>}
+    {canStart ? <><p>Campo, decisões e classificação ao vivo no motor detalhado.</p><button type="button" className="primary" onClick={onStart} disabled={!!lineupError}>Iniciar ao vivo</button>{lineupError && <p className="error">{lineupError}</p>}</> : <p>{calendarDate ? 'Avance o calendário pelo painel do clube até a próxima data de jogo.' : 'Temporada encerrada.'}</p>}
   </RetroPanel>{result && postGame}</div>;
 
   function chooseSubstitute(id: string) { onPause(); setOutgoing(id); document.getElementById('coach-panel')?.scrollIntoView({ block: 'nearest' }); }

@@ -1,6 +1,6 @@
 # GAME_ARCHITECTURE — referência técnica do jogo atual
 
-> **Revisão:** 16/12/2026. **Base anterior ao incremento:** `83bf488`, branch `feat/atributos-energia-evolucao`. Revisão atual: pacotes externos, arquitetura `multi-club-1`, economia `round-ledger-1` e fluxo padrão detalhado. A base identifica o ponto de partida, não o HEAD posterior à implementação.
+> **Revisão:** 16/12/2026. **Base anterior ao incremento:** `61b2e50`, branch `feat/atributos-energia-evolucao`. Revisão atual: arquitetura temporal `calendar-1`, competições genéricas e economia `calendar-ledger-1`; contratos anteriores preservados. A base identifica o ponto de partida, não o HEAD posterior à implementação.
 >
 > **Público:** pessoas e IAs que precisam compreender o jogo para analisar, discutir e propor mudanças. Este arquivo descreve o código existente; não autoriza implementar propostas. As regras de trabalho e publicação estão em [CLAUDE.md](CLAUDE.md).
 >
@@ -28,9 +28,9 @@
 
 ## 1. Visão e leitura correta
 
-O jogo local de gerenciamento permite escolher clube, escalar/taticar, acompanhar partidas, consultar competições/mercado e exportar/importar a carreira. **Novas carreiras React começam detalhadas, com `attributes-1`, gestão v3 e economia de rodada ativas.** Saves anteriores conservam seus próprios modelos, sem migração, renomeação de IDs ou cobrança retroativa.
+O jogo local de gerenciamento permite escolher clube, escalar/taticar, acompanhar partidas, consultar competições/mercado e exportar/importar a carreira. **Novas carreiras React usam `createCalendarCareer`, `attributes-1`, arquitetura `calendar-1`, economia `calendar-ledger-1` e save v4.** Saves anteriores conservam seus próprios modelos, sem migração, renomeação de IDs ou cobrança retroativa.
 
-O pacote padrão é uma Liga de teste de vinte clubes/648 jogadores, temporada2027,38rodadas/380jogos; seleção por nível da fonte, não composição oficial da SérieA. Dados são adaptados/sintéticos, não avaliações oficiais. Pacotes adicionais podem fornecer ligas de pontos corridos disjuntas; nenhum clube pode estar em mais de uma competição ativa neste incremento.
+O pacote padrão é uma Liga de teste de vinte clubes/648 jogadores, temporada2027,38rodadas/380jogos; seleção por nível da fonte, não composição oficial da SérieA. Dados são adaptados/sintéticos, não avaliações oficiais. Pacotes podem configurar ligas e copas compartilhando clubes no calendário v4, com uma liga por clube e sem jogos do mesmo clube na mesma data. O pacote padrão não ganha uma copa automaticamente.
 
 ### 1.1 Convenções e autoridade
 
@@ -43,7 +43,7 @@ Este documento descreve o código atual; documentos específicos podem preservar
 
 ### 1.2 Limites de produto
 
-A interface permanece **solo**. Domínio aceita até quatro treinadores e valida autoridade explícita, mas não há servidor, transporte de rede, lobby, Hamachi integrado, autenticação remota ou sincronização entre máquinas. Não há próxima temporada jogável, acesso/rebaixamento/copa efetivos, contratos completos/vendas/empréstimos ou módulos comerciais. Campo2D representa slots/estado, não física contínua. Sem backend, conta ou autosave.
+A interface permanece **solo**. Domínio aceita até quatro treinadores e valida autoridade explícita, mas não há servidor, transporte de rede, lobby, Hamachi integrado, autenticação remota ou sincronização entre máquinas. Não há próxima temporada jogável, acesso/rebaixamento efetivos, contratos completos/vendas/empréstimos ou módulos comerciais. Copas são jogáveis quando configuradas nos dados; grupos seguidos de mata-mata e seleções são apenas preparação contratual. Campo2D representa slots/estado, não física contínua. Sem backend, conta ou autosave.
 
 ## 2. Stack, execução e distribuição
 
@@ -89,6 +89,8 @@ O dev server e o preview usam loopback `127.0.0.1`. Vite configura `base: './'`.
 | `npm run build:standalone` | Regenera HTML mínimo |
 | `npm run test:standalone` | Regenera HTML e roda smoke em DOM simulado |
 
+Vite ignora test-results*/playwright-report no watcher para os HTML de traces não dispararem recargas da aplicação durante testes.
+
 Playwright usa `BRASFOOT_TEST_URL` ou `http://127.0.0.1:5173`, não possui `webServer` de inicialização automática. O teste específico da fonte externa aceita `BRASFOOT_SOURCE_ZIP`; sem ZIP, só esse teste é explicitamente ignorado, não todos os testes dependentes de dataset.
 
 ## 3. Mapa do repositório e camadas
@@ -128,6 +130,9 @@ raiz
 | [architecture.ts](src/domain/architecture.ts) | Competições/calendário moderno, treinadores, autoridade e estados individuais |
 | [economy.ts](src/domain/economy.ts) | Estado dinâmico, ledger auditável, bilheteria/folha/prêmios e replay puro |
 | [modernSave.ts](src/domain/modernSave.ts) | Origem moderna, contratos e validação por replay temporal |
+| [calendarTypes.ts](src/domain/calendarTypes.ts), [calendar.ts](src/domain/calendar.ts) | Contrato v4, dias, eventos, sessões, disciplina, gestão e transições |
+| [competitionTypes.ts](src/domain/competitionTypes.ts), [competitions.ts](src/domain/competitions.ts), [dates.ts](src/domain/dates.ts) | Agenda civil, ligas, chaveamento, agregado e shootout |
+| [calendarEconomy.ts](src/domain/calendarEconomy.ts), [calendarSave.ts](src/domain/calendarSave.ts), [calendarView.ts](src/domain/calendarView.ts) | Ledger mensal, replay integral e projeções de leitura |
 | [game.ts](src/domain/game.ts) | Motor clássico, seleção/força setorial, carreira clássica, calendário e tabela |
 | [random.ts](src/domain/random.ts) | Hash e passo explícito do gerador pseudoaleatório |
 | [round.ts](src/domain/round.ts) | Sessão de rodada clássica, avanço e commit atômico |
@@ -159,7 +164,7 @@ Separação é conceitual e por módulos, não um sistema de plugins ou microser
 
 ### 4.1 Base, competição e treinador
 
-[types.ts](src/domain/types.ts) conserva `Dataset` schema1 e `Career` mvp-1 para compatibilidade; o contrato externo novo é `ModernDataset` schema2, namespace, source/provenance, `competitions: Competition[]` e clubes. `Competition` possui `id,name,tier,promotionSlots,relegationSlots,clubIds,season,selection,doubleRound`. Fixture moderno tem `competitionId`; no tipo legado esse campo é opcional para aceitar saves antigos.
+[types.ts](src/domain/types.ts) conserva `Dataset` schema1 e `Career` mvp-1 para compatibilidade; o contrato externo novo é `ModernDataset` schema2, namespace, source/provenance, `competitions: Competition[]` e clubes. `Competition` possui `id,name,tier,promotionSlots,relegationSlots,clubIds,season,selection,doubleRound`, mais format/scope/schedule/tieBreakers/prizeByPosition/cup opcionais. Fixture moderno tem `competitionId`; no tipo legado esse campo é opcional para aceitar saves antigos.
 
 `HumanManager={id,name,clubId}`. A carreira moderna exige1..4treinadores com IDs/clubes distintos e `managerStates[id]={lineup,tactics,trainingFocus}`. O treinador solo inicial se chama Treinador solo. Arrays modernos são autoritativos; `origin.managedClubId`, `origin.competition` e campos táticos singulares são compatibilidade/histórico, não autorização para comandar outro clube.
 
@@ -173,13 +178,16 @@ Separação é conceitual e por módulos, não um sistema de plugins ou microser
 
 | Caminho | Modelo e contrato | Persistência/comportamento |
 |---|---|---|
-| Nova carreira React | attributes-1 + multi-club-1 + round-ledger-1 | v3, recursos novos ativos |
+| Nova carreira React | attributes-1 + calendar-1 + calendar-ledger-1 | v4, agenda real e competições genéricas |
+| Carreira moderna anterior/API explícita | attributes-1 + multi-club-1 + round-ledger-1 | v3, ligas disjuntas e economia de rodada preservadas |
 | Carreira clássica importada/HTML | mvp-1 | v1, IDs/resultados mantidos |
 | Detalhado anterior sem marca | legacy | v2/v3 antigos, matemática preservada |
 | Ativação manual em save antigo | events-1; atributos opcional explícito | v2/v3 antigo sem ledger novo |
 | Gestão antiga | qualquer modelo detalhado compatível | v3 sem cobranças retroativas |
 
 Não há downgrade automático ou migração silenciosa de arquivo antigo. `engineVersion`, `simulationModel`, `schemaVersion`, `stateVersion`, `architectureVersion` e modelo econômico têm responsabilidades próprias. Marcador moderno retirado de um save com campos novos é rejeitado, não descartado silenciosamente como legacy.
+
+`CalendarCareer` é um contrato separado (não estende DetailedCareer): schema4, calendar-1, attributes-1, origem com clubes/competições/seed/opções/gestores, datas da temporada, fixtures e estados das competições, resultados, energia/estatísticas de jogadores, disciplina por torneio, managerStates, evolução, ledger e transições. `addCalendarManager` prepara até quatro participantes antes da primeira operação; a UI cria um. Fonte e IDs antigos não são reemitidos.
 
 ### 4.3 Snapshots, resultados e confiança
 
@@ -201,7 +209,7 @@ Cada pacote schema2 contém namespace,source (`name,version,importedAt,selectedC
 
 IDs seguem namespace da origem: clube `bra:corinthians`, jogador `bra:corinthians:slug-hash-ocorrencia`, competição `bra:liga-de-teste`. Namespaces customizados precisam ser próprios (ex.: `custom-meu-pacote`), não reutilizar bra para outro pacote conflitante. Slugs e sufixos determinísticos tratam homônimos; identidade não deve ser editada casualmente depois de distribuir o banco. IDs são strings estáveis, nomes são apresentação. Namespace sozinho não torna colisão impossível: manifesto/merge recusam namespaces/IDs repetidos, inclusive entre tipos de entidade; não adotam first-wins.
 
-Validação inclui campos/faixas coerentes com persistência, IDs seguros/únicos, player.clubId correto, namespace do clube/jogador, mínimo1GK+10linha, contagens de origem,clubIds existentes/únicos e participação disjunta. Teto por competição32clubes e32competições; dados agregados têm limites próprios de clubes/jogadores. Manifesto64KiB,pacote16MiB,total32MiB. Calendários com clube em duas competições ativas são recusados até existir agenda multicompetição apropriada. Ligas ímpares usam folgas no domínio, não geram jogos falsos.
+Validação inclui campos/faixas, IDs seguros/únicos, player.clubId, namespaces, mínimo1GK+10linha, contagens e participantes existentes/únicos. Sem metadados novos preserva-se participação disjunta; formatos explícitos permitem uma liga e copas por clube. Agenda nova é validada também com formato implícito quando há schedule/tieBreakers/prizeByPosition. Teto por competição32clubes e32competições; manifesto64KiB,pacote16MiB,total32MiB. Datas conflitantes são recusadas, não remarcadas silenciosamente. Clubes ímpares usam folgas sem jogos falsos.
 
 ### 5.2 Importador real e preservação do baseline
 
@@ -266,7 +274,7 @@ A força que entra numa ação depende dos atributos efetivos e do papel do exec
 
 [random.ts](src/domain/random.ts) fornece hash uint32 estilo FNV e `randomStep` Mulberry32, retornando valor e próximo estado explicitamente. Não são primitivas criptográficas. A seed de cada fixture deriva da seed da carreira e do ID da partida, independente da ordem de simulação dos outros jogos. A UI usa `crypto.getRandomValues` para criar a seed inicial da carreira, não para sortear cada lance.
 
-O clássico tem 90 passos. Os detalhados fixam no início `endMinute = 93 + floor(U × 5)` (93–97), consumindo o passo inicial do RNG. Não há intervalo com recuperação especial, acréscimos recalculados por interrupção, prorrogação ou disputa de pênaltis. Pênalti do modelo individual é uma cobrança durante a partida.
+O clássico tem 90 passos. Os detalhados fixam no início `endMinute = 93 + floor(U × 5)` (93–97), consumindo o passo inicial do RNG. Não há intervalo com recuperação especial, acréscimos recalculados por interrupção ou prorrogação. Pênalti do motor individual é uma cobrança durante a partida; a disputa pós-jogo de copa pertence a `competitions.resolveShootout`, fora do placar normal.
 
 Pausa não avança minuto/RNG; decisão tática/troca não sorteia novo lance. Finalizar rápido repete o mesmo `stepMinute` do ao vivo. Igualdade pressupõe mesmos dados iniciais e mesma sequência de decisões, não apenas mesma seed. Renderização, gráficos e velocidade de apresentação não consomem RNG do jogo.
 
@@ -448,13 +456,23 @@ Seis focos: equilibrado, finalização, armação/passe, defesa/pressão, físic
 - declínio físico a partir de 30, técnico de linha depois de 34 e habilidades de goleiro depois de 35, com curva própria;
 - atributos finais 1–99, seis casas decimais e overall derivado recalculado.
 
-Teto de potencial não rebaixa instantaneamente um atleta já acima dele. Na integração, cada membro dos elencos atuais evolui uma vez no **commit válido da rodada**. Quem não participou recebe minutos 0 e nota neutra 6 para treino, sem inventar minutos ou nota de partida. Últimos deltas e diferença de overall ficam em `attributeDevelopment`; não existe diário histórico completo de todos os treinos.
+Teto de potencial não rebaixa instantaneamente um atleta já acima dele. Na integração v2/v3, cada membro dos elencos atuais evolui uma vez no **commit válido da rodada**. No calendário v4, o treino-base é diário (delta neutro de developPlayer dividido por sete), e o jogo soma apenas a diferença entre evolução com minutos/nota reais e a base neutra do mesmo contexto, evitando duplicar treino/declínio-base. Quem não participou recebe minutos 0 e nota neutra 6 para treino, sem inventar minutos ou nota de partida. Últimos deltas e diferença de overall ficam em `attributeDevelopment`; não existe diário histórico completo de todos os treinos.
 
 `phase: 'season'` agrega 38 períodos como alternativa de chamada à API. **Não** é bônus cumulativo depois de 38 commits, não gera calendário novo e não incrementa idade. Aniversários e próxima temporada jogável continuam ausentes; logo, na temporada atual, os fatores de idade usam a idade importada.
 
 ## 9. Carreira, calendário e fechamento de rodada
 
-### 9.1 Criação, calendário e classificação
+### 9.1 Calendário v4 e competições genéricas
+
+Fontes: [calendar.ts](src/domain/calendar.ts), [competitions.ts](src/domain/competitions.ts), [dates.ts](src/domain/dates.ts), [docs/calendario-competicoes.md](docs/calendario-competicoes.md). `advanceDay` é puro e retorna exatamente data+1 com um dia de recuperação/treino, ou recusa a operação. `resolveCalendarAIDate` fecha IA da data atual sem avanço e gera transição matchday; advanceUntilNextPause e tick visual chamam esse fechamento antes de advanceDay. Isso permite encerrar a última data da IA sem falso dia extra. Jogo humano ou decisão bloqueia salto. `advanceUntilNextPause` repete até jogo humano, decisão ou todos os torneios completos. No último dia, IA pode concluir sem avançar além da janela. Não gera próxima temporada.
+
+Ligas: uma ou duas voltas, tier/vagas preparados, desempates configuráveis e prêmio por posição. Copas: sorteio seeded, bye sem partida, uma/duas pernas e final configurável; fase seguinte só nasce após toda fase atual. Aggregate sem gol fora; empate exige shootout na última perna. Shootout usa ativos, GK e atributos efetivos cobrancaDePenalti versus defesaDePenalti/reflexo, RNG determinístico próprio; kicks/placar/vencedor separados, sem gols extras na artilharia. `group-knockout` e `national-team` são recusados como jogo ainda não implementado.
+
+IDs novos incluem temporada, competição, fase/rodada e confrontos: `s2027/bra:liga/r01:bra:a:bra:b` ou `s2027/bra:copa/cup1-t1-l1:bra:a:bra:b`. Janela atual fica no mesmo ano civil. Agenda padrão: liga aos domingos a partir de14/janeiro; copa quartas a cada14dias por perna. Datas explícitas/startDate/intervalDays são alternativas. Reserva conservadora de todos os participantes em cada data de copa impede sobreposição futura para qualquer vencedor; não há remarcação automática.
+
+`startCalendarMatchday` considera todos os fixtures pendentes da data e elegibilidade daquela competição. Reutiliza passos/decisões do motor detalhado. `commitCalendarMatchday` reexecuta seed+decisões para verificar sessão, fecha todos os jogos atomicamente, atualiza disciplina, energia, desenvolvimento incremental, fase/prêmio e ledger. Não chama prepareNextRound nem acrescenta três dias.
+
+### 9.1.1 Criação v3 e classificação histórica
 
 No moderno, `createModernCareer` constrói origem própria, arrays de competições e treinador solo; `competitionSchedule` usa `competitionId/rN:home:away` e vincula cada fixture à competição, com seed derivada do ID completo. Cada liga possui calendário/participantes próprios; tabelas filtram competição. Ligas disjuntas avançam juntas pelo round global, inclusive com durações diferentes. A liga curta só recebe prêmio no próprio último round; não continua pagando folha após encerrar. Sem implementação de mata-mata ou promoção automática. O texto clássico a seguir mantém semântica dos saves anteriores.
 
@@ -499,21 +517,21 @@ Disciplina no fechamento:
 - `yellowCycle += amarelos`; novas suspensões somam `vermelhos + floor(yellowCycle/3)`; ciclo passa a `yellowCycle % 3`;
 - clube de folga não cumpre suspensão nesse laço; descanso físico da agenda inclui folga.
 
-É regra simples/provisória, não reprodução certificada de regulamento. Segundo amarelo e ciclo podem produzir parcelas aditivas. Não há tribunal, lesão persistente ou suspensões separadas por competição.
+É regra simples/provisória, não reprodução certificada de regulamento. Segundo amarelo e ciclo podem produzir parcelas aditivas. Não há tribunal ou lesão persistente. Esse contador global é compatibilidade v2/v3; no calendário v4 a autoridade é `disciplineByCompetition[competitionId][playerId]`, com suspensão/ciclo isolados e cumprimento somente no torneio disputado.
 
 ### 9.5 Descanso não acontece dentro do commit
 
 `commitRound` conserva a energia final. `recoverPlayers(career, days)` aceita inteiro de 0 a 30 e soma recuperação; repetir essa função repete o descanso. **Idempotência** está em `prepareNextRound`: aplica três dias uma vez por número de rodada e grava `restedRound`.
 
-O controlador React chama `prepareNextRound` imediatamente após concluir/commitar, além de preparar antes de iniciar quando necessário. Portanto a UI normalmente mostra energia já recuperada para a próxima rodada, enquanto `lastRound` mantém o snapshot final sem esse descanso. Não há calendário real de três dias nem botão livre para recuperar indefinidamente.
+No caminho v2/v3, o controlador React chama `prepareNextRound` imediatamente após concluir/commitar, além de preparar antes de iniciar quando necessário. Portanto a UI normalmente mostra energia já recuperada para a próxima rodada, enquanto `lastRound` mantém o snapshot final sem esse descanso. Não há calendário real de três dias nem botão livre para recuperar indefinidamente.
 
 ## 10. Gestão, mercado e finanças
 
-Fonte: [management.ts](src/domain/management.ts). É um incremento **versionado e provisório**, padrão nas novas carreiras, não um sistema econômico completo.
+Fontes: [management.ts](src/domain/management.ts) para v3; [calendar.ts](src/domain/calendar.ts) e [calendarEconomy.ts](src/domain/calendarEconomy.ts) para v4. Regras **versionadas e provisórias**, não um sistema econômico completo. As subseções de rodada abaixo descrevem v3 preservado; v4 tem política mensal própria.
 
 ### 10.1 Estado e projeção
 
-`upgradeManagement` preserva a economia antiga de saves importados. Novas carreiras usam gestão v3 desde o início e acrescentam `economy.model=round-ledger-1`. `Management` guarda `startedRound`, `watchlist`, `transfers` e `ratingTotals`. Cada `Transfer` contém `{ round, playerId, from, to, amount }` e no moderno também `id`/`managerId`: não há duração de contrato, salário negociado, bônus, taxa ou estado de contraproposta.
+`upgradeManagement` preserva a economia antiga de saves importados. Carreiras criadas por `createModernCareer` usam gestão v3 e `economy.model=round-ledger-1`; o padrão React atual usa CalendarCareer/ledger mensal separado. `Management` guarda `startedRound`, `watchlist`, `transfers` e `ratingTotals`. Cada `Transfer` contém `{ round, playerId, from, to, amount }` e no moderno também `id`/`managerId`: não há duração de contrato, salário negociado, bônus, taxa ou estado de contraproposta.
 
 `baseClubs` reconstrói propriedade pela origem e ledger ordenado até a rodada pedida. `currentClubs` sobrepõe atributos/overall atuais no modelo novo. Assim é possível consultar dono histórico, **mas não voltar o vetor de atributos no tempo**. A evolução só guarda vetor atual/últimos deltas.
 
@@ -568,7 +586,15 @@ Bilheteria usa tabela/reputação anteriores ao jogo e capacidade dinâmica, nã
 
 [modernSave.ts](src/domain/modernSave.ts) reexecuta em ordem os blocos de finanças de rodada, compras e alterações de capacidade, reconstruindo propriedade/caixa/estado dinâmico histórico. Usa os mesmos redutores, compara lançamentos e estado final, valida baseline com origem. Não compara compra apenas contra o saldo final nem cobra retroativamente saves antigos. Isso é consistência auditável, não assinatura ou autoridade de rede.
 
-### 10.5 Sistemas ausentes
+### 10.5 Economia por data (v4)
+
+`calendar-ledger-1` registra id/date/sequence/clubId/type/amount e vínculos de fixture/competição/ator; sequence é a posição da transição e ordena operações do mesmo dia. `calendarCurrentClubs` reproduz propriedade por data e sequência. Preços e salários são da fonte congelada, não do overall treinado. Bilheteria aplica capacidade/reputação dinâmicas por mandante/fixture; em copa a campanha é neutra0,5. Reputação responde ao resultado normal (não ao shootout). Prêmios são por posição de liga ou avanço/título de copa, únicos.
+
+Folha é uma soma mensal integral por clube, independentemente do número de torneios, inclusive em mês sem partida. Fecha o mês que está saindo na passagem ao mês seguinte; no encerramento antecipado de todas as competições, cobra o mês final integral uma vez, sem proporcionalidade de mês parcial. ID wages:YYYY-MM:club impede duplicação. Elenco de propriedade atual no fechamento determina salários de referência. Transferências usam janelas configuradas (padrão janeiro/julho), caixa/viabilidade e ator explícito; não há negócio bilateral entre clubes humanos. Setter de capacidade permanece técnico, sem obras.
+
+Replay v4 usa os mesmos redutores em ordem cronológica e rejeita alteração de lançamentos, datas, compras, estado econômico e resultados. Não aplica política mensal em saves v3 antigos.
+
+### 10.6 Sistemas ausentes
 
 Não há venda pelo gestor, empréstimo, agentes livres reais, recrutamento de base, negociação salarial, contrato de atleta com prazo, comprador IA, reposição automática do vendedor, contabilidade comercial/mídia ou reputação viva completa (há apenas estado inicial e resposta simples ao resultado). A opção “Livre” no filtro retorna vazio com explicação, não gera jogadores fictícios para preencher a tela.
 
@@ -585,6 +611,7 @@ Apenas carreira entre rodadas é exportável. Sessão, RNG parcial, timer, veloc
 - [save.ts](src/domain/save.ts): `decodeCareerSave`/`encodeCareerSave` despacham pela versão. Limite de entrada unificada 32 MiB UTF-8 antes do parse; sem migração automática ou consulta ao dataset local.
 - [classicSave.ts](src/domain/classicSave.ts): `decodeSave`/`encodeSave`, schema 1/mvp-1, limite 8 MiB. Valida tipos/faixas, IDs únicos, clube de cada jogador, elencos viáveis, escalação, calendário canônico completo e resultados exatamente anteriores à rodada corrente; confere seed/eventos/estatísticas.
 - [detailedSave.ts](src/domain/detailedSave.ts): `decodeDetailedSave`/`encodeDetailedSave`, schema2/3/detailed-1, limite32MiB. Origem antiga passa por codec clássico; origem moderna é validada por competição/calendário e reutiliza validação clássica de clubes/jogadores sem reduzir mundo a uma liga.
+- [calendarSave.ts](src/domain/calendarSave.ts): `encodeCalendarSave`/`decodeCalendarSave`, schema4/calendar-1, até32MiB. Valida origem, metadados de competição e transições e reexecuta toda a linha do tempo, inclusive partidas/RNG/comandos, treinos, disciplina, compras e economia. Compara o estado final integral, não só saldo/estatísticas. IDs derivados de fixtures nas decisões aceitam até512; o limite histórico200 dos codecs antigos não é aplicado às novas fixtures.
 - Encoders validam o próprio texto com decoder antes de devolvê-lo. Ser TypeScript válido não basta para ser um save aceito.
 
 Schema de save não é simplesmente a interface TypeScript. Por exemplo, a camada mutável de atributos fica no mapa detalhado dedicado, não inserida na origem v1. Nem todo objeto Zod é `.strict()`: campos desconhecidos podem ser descartados em algumas partes; estruturas próprias de atributos/packing são estritas. Não prometer rejeição universal de qualquer chave extra.
@@ -602,7 +629,7 @@ O decoder verifica, entre outras relações:
 7. Nos modelos causais: sequência/setor/fase, criação por passe real, finalização em contexto válido, assistência do criador, cartões vinculados ao infrator da falta e cobranças especiais ligadas à falta/reinício apropriados.
 8. Momentum aponta eventos reais do minuto; notas/MVP têm participantes/faixas coerentes e MVP com maior nota.
 
-A validação é forte em **consistência**, não uma assinatura anti-cheat. Não reexecuta toda a partida pelo RNG para autenticar o placar; não reconstitui integralmente energia, suspensão/ciclo, notas, valores numéricos de momentum ou evolução histórica. Proveniência `source.sha256` tem formato verificado, mas não é checksum do save nem assinatura; carregar não exige o ZIP original nem atualiza a carreira pelo dataset instalado.
+A validação v2/v3 é forte em **consistência**, não uma assinatura anti-cheat. Nesses formatos não reexecuta toda a partida pelo RNG para autenticar o placar; não reconstitui integralmente energia, suspensão/ciclo, notas, valores numéricos de momentum ou evolução histórica. Proveniência `source.sha256` tem formato verificado, mas não é checksum do save nem assinatura; carregar não exige o ZIP original nem atualiza a carreira pelo dataset instalado.
 
 ### 11.4 Packing sem perda
 
@@ -612,7 +639,7 @@ A expansão acontece **antes** do schema/validação relacional. Dicionários/í
 
 ### 11.5 Projeção não é arquivo de save
 
-[careerView.ts](src/domain/careerView.ts) produz uma visão no formato `Career` para telas comuns, com clubes atuais e resumo dos resultados detalhados. Perde campos detalhados e pode representar minutos/gols incompatíveis com v1. **Nunca exportar `careerView(detailed)` como save clássico.** O controlador exporta `detailed ?? career` pelo codec correto.
+[careerView.ts](src/domain/careerView.ts) produz uma visão no formato `Career` para telas comuns, com clubes atuais e resumo dos resultados detalhados. Perde campos detalhados e pode representar minutos/gols incompatíveis com v1. **Nunca exportar `careerView(detailed)` como save clássico.** O controlador exporta `calendar ?? detailed ?? career` pelo codec correto. `calendarCareerView` e `calendarDetailedView` são adaptadores somente de leitura: o segundo usa shape detalhado para componentes e projeta suspensão da próxima competição; nunca é salvo nem passado a redutores v3.
 
 Projeções são leitura por convenção, não deep clones garantidos nem árvores congeladas em runtime. Não mutar seus objetos achando que a origem está isolada em todos os níveis. `origin` também é imutável por disciplina de uso/cópia, não por `Object.freeze` global.
 
@@ -622,9 +649,9 @@ Projeções são leitura por convenção, não deep clones garantidos nem árvor
 
 [App.tsx](src/App.tsx) carrega e valida os pacotes locais antes de montar a carreira; só então instancia [useCareerController](src/hooks/useCareerController.ts) e compõe moldura/telas. Não há router por URL, provider remoto ou recuperação automática de carreira no bootstrap.
 
-O controlador usa reducer com `career`, `detailed`, sessões clássica/detalhada, `lastRound`, velocidade, pausa, dirty, busy, status e erro. Quando detalhado está ativo, **`detailed` é canônico** e `careerView` fornece `career` projetada para o treinador solo. `displayDetailed` adapta tática/foco do managerState para controles antigos e nunca é exportado. No moderno, setters explícitos alteram managerState, não a origem. Alterar escalação por tela comum chama setter do treinador moderno (ou copia lineup no legado), nunca sobrescreve origem com a projeção.
+O controlador usa reducer com `career`, `detailed`, `calendar`, `calendarAdvancing`, sessões clássica/detalhada, `lastRound`, velocidade, pausa, dirty, busy, status e erro. Quando calendário está ativo, **`calendar` é canônico**, detailed permanece null no estado e os componentes recebem projeções. Nos formatos anteriores, quando detalhado está ativo, **`detailed` é canônico** e `careerView` fornece `career` projetada para o treinador solo. `displayDetailed` adapta tática/foco do managerState para controles antigos e nunca é exportado. No moderno, setters explícitos alteram managerState, não a origem. Alterar escalação por tela comum chama setter do treinador moderno (ou copia lineup no legado), nunca sobrescreve origem com a projeção.
 
-`active` significa existir sessão, **inclusive pausada**. Sessão, RNG, timer, pausa, velocidade e snapshot final pertencem ao controlador, não à tela Rodada. Navegar entre abas não reinicia partida. Erro de domínio preserva estado pré-ação, pausa e apresenta mensagem central; não aplica metade do commit.
+`active` significa existir sessão, **inclusive pausada**, ou estar avançando o calendário. O avanço visual usa ticks de40ms que chamam um redutor diário; pausa ao encontrar jogo humano/decisão/fim. Não é timer esportivo nem relógio de parede. Sessão, RNG, timer, pausa, velocidade e snapshot final pertencem ao controlador, não à tela Rodada. Navegar entre abas não reinicia partida. Erro de domínio preserva estado pré-ação, pausa e apresenta mensagem central; não aplica metade do commit.
 
 O timer dispara um tick por intervalo: 1000ms (1x),500ms (2x),250ms (4x),125ms (8x). Não há catch-up de tempo de parede nem promessa de cadência exata sob throttling do navegador. Rápido executa sincronamente na main thread, sem Web Worker; a velocidade não entra no cálculo esportivo.
 
@@ -637,10 +664,11 @@ O timer dispara um tick por intervalo: 1000ms (1x),500ms (2x),250ms (4x),125ms (
 | [SquadTacticsScreen](src/screens/SquadTacticsScreen.tsx) | Onze slots, autoescalação, três posturas clássicas ou controles detalhados, energia/suspensão reais, ficha individual e foco de treino quando ativados |
 | [LiveRoundScreen](src/screens/LiveRoundScreen.tsx) | Rodada clássica, placares simultâneos, pausa/passo/finalização, resumo de gols/chutes; sem central detalhada |
 | [DetailedLiveRoundScreen](src/screens/DetailedLiveRoundScreen.tsx) | Central com placar/relógio, velocidades, campo, técnico, estatísticas, feed, momentum, tabela projetada e pós-jogo |
+| [CalendarCompetitionsScreen](src/screens/CalendarCompetitionsScreen.tsx) | v4 seletor de liga/copa, tabela, chaveamento, datas/resultados, pênaltis e detalhes |
 | [CompetitionsScreen](src/screens/CompetitionsScreen.tsx) | Classificação, rodadas/resultados, artilharia/líderes e ficha de clube; só competições carregadas |
 | [MarketScreen](src/screens/MarketScreen.tsx) | Filtros/ordenação/ficha, ativação de gestão, observação e compra; sem venda/empréstimo |
 
-Navegação real: Clube, Elenco & Tática, Rodada, Campeonatos & Ligas, Mercado. O pacote padrão contém uma competição; a tela deriva visões por competição das listas modernas e filtra clubes/fixtures/estatísticas. Ligas disjuntas carregadas podem ser consultadas. Não é editor/download de ligas, nem suporte a mata-mata e calendário de um clube em várias competições.
+Navegação real: Clube, Elenco & Tática, Rodada, Campeonatos & Ligas, Mercado. O pacote padrão contém uma competição; a tela deriva visões por competição das listas modernas e filtra clubes/fixtures/estatísticas. Ligas disjuntas carregadas podem ser consultadas. Não é editor/download de ligas. CalendarCompetitionsScreen oferece seletor, tabela de liga, chave/fases de copa e resultados com pênaltis separados; clubes podem ter partidas em vários torneios conforme o pacote. Consultas anteriores/líderes/ficha de clube permanecem no caminho v1/v2/v3.
 
 ### 12.3 Ciclo de vida das telas
 
@@ -702,13 +730,14 @@ Há skip-link, labels/fieldsets, foco visível, status/alertas, cabeçalhos orde
 
 ```text
 ClubPicker.onStart(id)
- → controller.start: seed crypto + createModernCareer(dataset,id,seed,name)
- → ModernCareer v3, attributes-1/economia/arrays ativos
- → escalação/tática/foco do managerState → startRound ao vivo por padrão
- → motor attributes-1 por fixture/competitionId (seed própria)
- → todos jogos concluídos → commit da rodada
- → round+1 + classificação/consultas derivadas
- → encodeCareerSave → codec v3/multi-club-1 → download JSON manual
+ → controller.start: seed crypto + createCalendarCareer(dataset,id,seed,name)
+ → CalendarCareer v4, attributes-1/calendar-ledger-1
+ → Avançar Calendário: dias/treino/energia/folha, IA intermediária
+ → pausa: jogo humano / evento de decisão / temporada concluída
+ → startCalendarMatchday: todos jogos da data, cada fixture com RNG próprio
+ → timer/decisões/finishRound → commitCalendarMatchday verificado por replay
+ → resultados, chave, disciplina por competição, prêmios/bilheteria
+ → encodeCareerSave → calendarSave v4 → download JSON manual
 ```
 
 ### 13.2 Ativação detalhada e individual
@@ -725,7 +754,7 @@ confirmação da pessoa
 
 O fluxo de ativação acima é compatibilidade para carreiras antigas. Novas carreiras usam todos os recursos desde criação. Ativar gestão desde clássico passa primeiro pela migração detalhada; ativar atributos exige detalhado. Carregar v1/v2/v3 não executa essas ativações sozinho. Não há downgrade automático.
 
-### 13.3 Rodada detalhada com decisão
+### 13.3 Rodada detalhada com decisão (v2/v3 preservado)
 
 ```text
 controller: prepareNextRound → startRound
@@ -765,7 +794,7 @@ input File → limite de tamanho → file.text
  → origem/calendário/ledger/eventos/mapas/estatísticas validados
  → confirmar substituição da carreira atual
  → reducer.replace (sem sessão ativa)
- → canônico v1 OU detailed + projeção
+ → canônico v1 OU detailed + projeção OU calendar + projeções
  → navegação/consultas recalculadas; sem ativação de modelo novo
 ```
 
@@ -780,6 +809,7 @@ Dados do save são autocontidos; atualizar dataset local não atualiza silencios
 | Clássico/calendário/save | [game.test.ts](tests/game.test.ts), [match.test.ts](tests/match.test.ts), [round.test.ts](tests/round.test.ts); temporada, escalação, seeds, rápido/passos, snapshots/imutabilidade, commits inválidos |
 | Compatibilidade histórica | [engine-baseline.ts](tests/helpers/engine-baseline.ts); hashes de 90 confrontos e saves clássicos capturados antes da extração |
 | Pacotes/arquitetura/economia | [dataPackages.test.ts](tests/dataPackages.test.ts), [modern-domain.test.ts](tests/modern-domain.test.ts), [modern-season.test.ts](tests/modern-season.test.ts), [architecture.spec.ts](tests/browser/architecture.spec.ts); conflitos,erros,até4gestores,ligas disjuntas,byes,ledger/tampering,compatibilidade e relógio1x–8x |
+| Calendário/competições v4 | [calendar-competitions.test.ts](tests/calendar-competitions.test.ts), [competition-rules.test.ts](tests/competition-rules.test.ts), [calendar-season.test.ts](tests/calendar-season.test.ts), [calendar.spec.ts](tests/browser/calendar.spec.ts); datas, duas divisões+copa, disciplina, descanso real, mensalidade, shootout, replay/tampering e UI |
 | Dados/importação | [importer.test.ts](tests/importer.test.ts); CSV e fonte real opcional, contratos/persistibilidade |
 | Táticas/notas/detalhado | [tactics-ratings.test.ts](tests/tactics-ratings.test.ts), [detailed-engine.test.ts](tests/detailed-engine.test.ts), [matchEngine.test.ts](tests/matchEngine.test.ts) |
 | Integração/descanso/temporada | [detailedIntegration.test.ts](tests/detailedIntegration.test.ts); 38 rodadas, estado projetado, migração e descanso |
@@ -795,9 +825,11 @@ O nome antigo de uma suíte não identifica necessariamente o algoritmo exercita
 
 ### 14.2 Validação por incremento e histórico
 
-Validação deste incremento, em16/12/2026: `npm run check` aprovado,168 casos/167 aprovados/zero falhas/1 ignorado (somente parsing do ZIP externo ausente), tipagem e build aprovados. Inclui temporada moderna completa38rodadas/380resultados,760folhas/380bilheterias/20prêmios, evolução e roundtrip de save<=32MiB. A mesma regressão moderna também passou isolada. Pacotes/arquitetura focados22/22. Smoke HTML1/1; `npm audit` sem vulnerabilidades conhecidas. Bundle React552,08kB (gzip164,86kB), sem dados embutidos; avisos de comentários Zod não bloqueantes.
+Validação histórica do incremento anterior (multi-club-1), em16/12/2026: `npm run check` aprovado,168 casos/167 aprovados/zero falhas/1 ignorado (somente parsing do ZIP externo ausente), tipagem e build aprovados. Inclui temporada moderna completa38rodadas/380resultados,760folhas/380bilheterias/20prêmios, evolução e roundtrip de save<=32MiB. A mesma regressão moderna também passou isolada. Pacotes/arquitetura focados22/22. Smoke HTML1/1; `npm audit` sem vulnerabilidades conhecidas. Bundle React552,08kB (gzip164,86kB), sem dados embutidos; avisos de comentários Zod não bloqueantes.
 
 Edge17/17 em desenvolvimento e17/17 em produção. A execução de produção ocorreu após os dois reparos finais da revisão (IDs derivados do ledger até512 e rejeição de IDs reservados de treinador), também cobertos pelos testes de domínio. Inspeção direta de produção concluiu rodada, habilitou Salvar e exibiu receitas/despesas;375px sem overflow,Tahoma e sem sombras,console sem erros/requisições falhas. Celular físico/outros navegadores/leitores de tela não testados. Consultar [PROGRESSO.md](PROGRESSO.md) para histórico das execuções e publicação. Referências legadas não foram executadas, saves pessoais não foram usados.
+
+Calendário v4 em16/12/2026: npm run check192casos/191aprovados/zero falhas/1ZIP opcional ausente, tipagem/build aprovados. Inclui temporada20clubes/380partidas, folha mensal única, bilheteria/prêmios, origem imutável, evolução e roundtrip<=32MiB; duas divisões+copa sintéticas completas, pênaltis, disciplina e adulterações. Focados22/22, regressão finalIA1/1 e decisões2/2 aprovados; smoke HTML1/1 e audit0. Bundle600,11kB/gzip178,69kB, avisos Zod não bloqueantes. Browser final desenvolvimento19/19PASS e produção19/19PASS, sequenciais e sem edições de runtime concorrentes. Inspeção direta produção concluiu data de jogos, habilitou Salvar e exibiu extrato,375px sem overflow,Tahoma/sem sombras,console sem erros/requisições falhas. Validação deste incremento encerrada; situação de publicação registrada separadamente em PROGRESSO.md e na entrega. Passo0 anterior: base61b2e50 limpa/sincronizada e check167/zero falhas/1ZIP ausente.
 
 ### 14.3 Calibração e experimento
 
@@ -817,15 +849,15 @@ Não extrapolar esses ensaios para avaliações de atletas reais ou promessa de 
 | Elenco, autoescalação e três posturas clássicas | Implementado |
 | Quatro algoritmos/versionamento compatível | Implementado; attributes-1 padrão novo, modelos antigos preservados |
 | Táticas/formações/substituições/IA detalhada | Implementado, heurístico/provisório; regras/IA diferem por modelo |
-| Energia/cartões/suspensões/descanso | Implementado no detalhado; agenda simplificada, sem condição clínica persistente |
+| Energia/cartões/suspensões/descanso | Calendário v4 diário e disciplina por torneio; descanso3dias/global preservado no v2/v3; sem lesão persistente |
 | 18 atributos/overall/treino/evolução | Padrão das novas carreiras; antigas só ativação explícita; fórmulas provisórias |
 | Campo 2D/feed/estatísticas/momentum/notas/MVP | Implementado como visualização/telemetria, não física |
-| Competição/líderes/ficha de clube | Listas carregadas e ligas disjuntas; padrão uma liga |
+| Competições | v4 ligas e copas compartilhadas, tabela/chave/pênaltis; padrão uma liga. Líderes/ficha antiga no caminho v1/v2/v3 |
 | Mercado/observação/compras/caixa/folha | Padrão novo com folha/bilheteria/prêmio auditáveis; contratos/comercial ausentes |
-| Save v1/v2/v3 e packing causal | Implementado entre rodadas; sem autenticidade criptográfica/replay total |
+| Saves v1/v2/v3/v4 e packing causal | Implementados entre sessões; replay total v4, validação histórica v1–v3; sem autenticidade criptográfica |
 | HTML autossuficiente | Implementado, somente clássico mínimo; gerado local |
 | Próxima temporada/envelhecimento integrado | Planejado; API de desenvolvimento agregada não é essa transição |
-| Múltiplas divisões, acesso/rebaixamento/copas | Planejado; faixas da tabela não executam essas regras |
+| Múltiplas divisões/copas | Executáveis por dados no calendário v4; acesso/rebaixamento efetivos e mudança de temporada ausentes |
 | Contratos completos/vendas/empréstimos/mercado IA/scouting | Planejado; filtro Livre não é agente livre |
 | Moral/entrosamento/fase recente como fatores | Planejado; forma exibida não realimenta motor |
 | Patrocínios/fornecedor/TV/cota/PPV/sócio/naming rights | Requisitos registrados, não implementados |
@@ -836,7 +868,7 @@ Não extrapolar esses ensaios para avaliações de atletas reais ou promessa de 
 
 ### 15.2 Limites esportivos concretos
 
-Não há impedimento, laterais/arremessos, clima/árbitro/VAR, coordenadas métricas de falta, trajetória física, disputa aérea contínua, seleção manual de cobrador, três janelas de troca, abandono por mínimo de atletas, intervalo próprio, prorrogação ou shootout. GK pode construir/cobrar no modelo individual, mas não é escolhido como infrator nas listas de jogadores de linha das faltas. Esses limites não invalidam o loop jogável; delimitam o que não se deve inferir dele.
+Não há impedimento, laterais/arremessos, clima/árbitro/VAR, coordenadas métricas de falta, trajetória física, disputa aérea contínua, seleção manual de cobrador, três janelas de troca, abandono por mínimo de atletas, intervalo próprio ou prorrogação. Shootout de copa existe fora do motor de tempo normal. GK pode construir/cobrar no modelo individual, mas não é escolhido como infrator nas listas de jogadores de linha das faltas. Esses limites não invalidam o loop jogável; delimitam o que não se deve inferir dele.
 
 Pancada causal significa evento e redução de energia, não lesão com duração/tratamento/indisponibilidade. Energia zero não retira automaticamente o jogador. Momentum não causa moral. Potencial não é força inicial. Reputação/capacidade não entram diretamente no chute; `sourceLevel` influenciou geração histórica da força-base, portanto não existe independência absoluta dos metadados de origem.
 
@@ -845,7 +877,7 @@ Pancada causal significa evento e redução de energia, não lesão com duraçã
 Constatações abaixo são de leitura de código; quando não reproduzidas dinamicamente nesta tarefa, não são apresentadas como falhas confirmadas em navegador:
 
 - Projeções e origem são leitura por convenção, não deep readonly garantido; snapshots internos não são validados como arquivos públicos.
-- Fingerprint continua string JSON não canônica, não autenticação. Save moderno reexecuta economia, não partida/RNG/treino/disciplina integrais.
+- Fingerprint continua string JSON não canônica, não autenticação. Save v3 moderno reexecuta economia, não partida/RNG/treino/disciplina integrais. Save v4 reexecuta esses sistemas e compara estado completo; o custo cresce com dias, jogos e decisões e continua síncrono, sem Worker/checkpoints.
 - Ownership histórico é replayável; vetor histórico de atributos e ações/energias completas de cada partida não são guardados.
 - `topScorers` em `roundSimulator.ts` conserva `clubId` da origem após transferências; a tela de líderes faz consulta própria e mostra clube atual. Escolher a API certa para nova funcionalidade.
 - Autoescalar mantém ordem-base 4-3-3 mesmo com outra formação selecionada; não é otimização posicional universal.
@@ -872,14 +904,14 @@ Esta seção orienta onde uma mudança precisa tocar; **não autoriza implement�
 2. Mesmo loop/RNG por partida para rápido e ao vivo; preservar ordem de sorteios dos modelos históricos.
 3. Migrações/ativações explícitas, sem mudar modelo ao importar save antigo.
 4. Separar schema de save, engineVersion, simulationModel e stateVersion.
-5. Origem/histórico preservados; IDs estáveis e propriedade por rodada para validar participantes antigos.
-6. Uma rodada compromete todos os jogos uma vez; consulta/tabela parcial não grava placar definitivo.
+5. Origem/histórico preservados; IDs estáveis e propriedade por rodada (v3) ou data+sequência (v4) para validar participantes antigos.
+6. Rodada histórica ou batch de data v4 fecha todos os jogos uma vez; consulta/tabela parcial não grava placar definitivo.
 7. Fadiga aplicada uma vez no caminho do modelo correto; não combinar helpers homônimos indevidamente.
 8. Desenvolvimento usa participação real no commit e não soma bônus de temporada depois de 38 incrementos.
 9. Preço/contrato histórico não muda por projeção atual; rebalanceamento econômico exige estratégia própria/versionamento.
 10. Exportar o estado canônico, nunca projeção reduzida/displayDetailed ou snapshot parcial não suportado.
 11. Arrays e managerStates modernos são autoridade; aliases singulares só compatibilidade. Até4gestores não equivale a rede autenticada.
-12. Reproduzir ledger temporal com mesmas fórmulas e dados históricos; não validar transação usando saldo final, não cobrar duas vezes uma rodada.
+12. Reproduzir ledger temporal com mesmas fórmulas e dados históricos; não validar transação usando saldo final, não cobrar duas vezes uma rodada v3 ou mês/clube v4.
 
 ### 16.2 Superfícies de mudança por tipo
 
@@ -892,7 +924,7 @@ Esta seção orienta onde uma mudança precisa tocar; **não autoriza implement�
 | Formação/posição | `Position` versus aliases, slots/setores, autoLineup, GK/linha, IA/trocas, pitch e validação de lineup/save |
 | Próxima temporada | Identidades de temporada/fixture, calendário, idade, disciplina, descanso/treino, ownership/contratos/economia, migração/save e fluxo UI; não basta chamar phase season |
 | Contrato/comercial/folha recorrente | Estado próprio e ledger temporal, termos assinados, idempotência de pagamentos, projeções/forecast separados de caixa e validação por replay |
-| Copas/múltiplas competições por clube | Arrays existem, mas memberships/calendários atuais são disjuntos; projetar agenda sem overlaps,disciplina por competição,chaves/regras e replay,sem apenas liberar validação |
+| Copas/múltiplas competições por clube | `calendar`, `competitions`, `dates`, disciplina por competição, economia mensal, codec4 e UI de chave; preservar contratos disjuntos v3 |
 | Save parcial/autosave | Contrato público novo, validação do snapshot/RNG/comandos, transação de rodada/recovery, retomada UI e limites; não exportar objeto interno sem especificação |
 | Otimização/Worker | Preservar transições/determinismo, serialização, fronteiras de comandos/pausa, atomicidade e testes de equivalência |
 
@@ -913,15 +945,15 @@ Esta seção orienta onde uma mudança precisa tocar; **não autoriza implement�
 
 | Pergunta | Ponto de partida |
 |---|---|
-| Como começa e avança uma carreira? | `roundSimulator.createModernCareer`/`startRound`/`commitRound`; `useCareerController.reducer`; `game.createCareer`/`advanceRound` no clássico |
+| Como começa e avança uma carreira? | `calendar.createCalendarCareer`/`advanceDay`/`startCalendarMatchday`/`commitCalendarMatchday`; v3 `roundSimulator.createModernCareer`/`startRound`/`commitRound`; `useCareerController.reducer`; `game.createCareer`/`advanceRound` no clássico |
 | Qual algoritmo está em uso? | `DetailedCareer.simulationModel`, `matchEngine.startDetailedMatch`/`stepMinute`; fallback de `startRound` |
 | Como muda chance de gol? | `game.advanceMatchMinute` (clássico), `legacyMatchEngine.stepMinute`, `matchEngine.stepMinute`, `attributeMatchEngine.shotConversionProbability` |
 | Onde estão pesos/táticas? | `attributes.POSITION_WEIGHTS`; `matchBalance`; `tactics.tacticalModifiers` |
 | Quem ganha assistência/nota? | Passe criador/goal nos motores; `ratings.ratePlayer`; validação `detailedSave.validateResult` |
-| Quando descansa/evolui? | `roundSimulator.commitRound`/`prepareNextRound`; `development.developPlayer`; controlador `completed` |
+| Quando descansa/evolui? | `calendar.advanceDay`/`commitCalendarMatchday`; v2/v3 `roundSimulator.commitRound`/`prepareNextRound`; `development.developPlayer`; controlador `completed` |
 | Quem é dono de um jogador? | `management.currentClubs`/replay de `transfers`, não `origin` isolada |
 | Por que preço não segue overall mostrado? | `management.baseClubs`/`financialCareer`/`marketPlayers` versus projeção de atributos |
-| O que pode ser salvo? | `save` → `classicSave`/`detailedSave`; controlador `save`/`load` |
+| O que pode ser salvo? | `save` → `classicSave`/`detailedSave`/`calendarSave`; controlador `save`/`load` |
 | Por que rodada continua em outra aba? | Sessão/timer no hook, composição/mounting em `App` |
 | Como acrescentar um recurso sem inventar o passado? | Contratos/migrações/validação por fixture + seção de invariantes e docs do incremento |
 
@@ -933,6 +965,7 @@ Esta seção orienta onde uma mudança precisa tocar; **não autoriza implement�
 - [docs/mvp-local.md](docs/mvp-local.md) e [docs/motor-por-minuto.md](docs/motor-por-minuto.md): clássico e extração compatível.
 - [docs/motor-detalhado.md](docs/motor-detalhado.md), [docs/motor-eventos-setores.md](docs/motor-eventos-setores.md), [docs/atributos-energia-evolucao.md](docs/atributos-energia-evolucao.md): contratos dos incrementos esportivos.
 - [docs/interface-detalhada.md](docs/interface-detalhada.md), [docs/central-rodada-ao-vivo.md](docs/central-rodada-ao-vivo.md), [docs/frontend-retro90s.md](docs/frontend-retro90s.md): fluxo e UI por etapa.
+- [docs/calendario-competicoes.md](docs/calendario-competicoes.md): datas, competição genérica, disciplina, folha mensal e replay v4.
 - [docs/gestao-competicoes-mercado.md](docs/gestao-competicoes-mercado.md): economia/compra/consultas.
 - [docs/escopo.md](docs/escopo.md), [docs/requisitos-discutidos.md](docs/requisitos-discutidos.md): direção e requisitos, não inventário de funções prontas.
 - [docs/avaliacao-legado.md](docs/avaliacao-legado.md): avaliação estática das referências; não um módulo executável desta aplicação.

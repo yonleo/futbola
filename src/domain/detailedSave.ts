@@ -46,7 +46,7 @@ const packedSchema = z.object({
   ], z.object({ otherPlayerId: id.optional(), assistId: id.optional(), outcome: z.enum(['goal','save','offTarget','blocked']).optional(), attackType: z.enum(['positional','counter','setPiece','rebound']).optional(), delivery: delivery.optional(), quality: z.number().min(0).max(1).optional(), onTarget: z.boolean().optional(), tactics: tacticsSchema.optional(), reason: z.enum(['secondYellow','directRed','decision']).optional() }).strict())).max(600000),
 }).strict();
 const objectValue = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
-function unpackEvents(raw: unknown): unknown {
+export function unpackEvents(raw: unknown): unknown {
   if (!objectValue(raw) || !objectValue(raw.results)) return raw;
   let expandedBytes = 0, totalEvents = 0;
   const encoder = new TextEncoder();
@@ -90,7 +90,7 @@ function unpackEvents(raw: unknown): unknown {
   }
   return raw;
 }
-function packEvents(r: DetailedResult) {
+export function packEvents(r: DetailedResult) {
   if (r.simulationModel !== 'events-1' && r.simulationModel !== 'attributes-1') return r;
   const ids: string[] = [], descriptions: string[] = [];
   const idIndices = new Map<string, number>(), descriptionIndices = new Map<string, number>();
@@ -110,7 +110,7 @@ function packEvents(r: DetailedResult) {
   });
   return rows.length ? { ...r, events, packedEvents: { ids, descriptions, rows } } : r;
 }
-function validateResult(r: DetailedResult, homeId: string, awayId: string, roster: Map<string, string>) {
+export function validateResult(r: DetailedResult, homeId: string, awayId: string, roster: Map<string, string>) {
   const end = r.momentumByMinute.length;
   const causal = r.simulationModel === 'events-1' || r.simulationModel === 'attributes-1';
   const sequences = new Map<string, { teamId: string; playerId?: string; minute: number; zone: NonNullable<DetailedResult['events'][number]['zone']>; stopped: boolean; finished: boolean; creatorId?: string; foulPlayerId?: string; outcome?: DetailedResult['events'][number]['outcome']; offensiveRecovery: boolean; previousFoul?: { teamId: string; zone: string }; restart: boolean }>();

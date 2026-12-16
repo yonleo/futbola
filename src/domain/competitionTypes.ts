@@ -1,0 +1,19 @@
+import type { DetailedResult } from './detailedTypes';
+
+export interface CalendarFixture {
+  id: string; competitionId: string; date: string; round: number; stage: string;
+  homeId: string; awayId: string; tieId?: string; leg?: number;
+}
+export interface CupTie {
+  id: string; competitionId: string; stage: number; homeId: string; awayId: string;
+  fixtureIds: string[]; winnerId?: string;
+}
+export interface CompetitionState {
+  competitionId: string; stage: number; completed: boolean; championId?: string; ties: CupTie[];
+}
+export interface CompetitionPlan { fixtures: CalendarFixture[]; states: Record<string, CompetitionState> }
+export interface PenaltyShootout {
+  homeGoals: number; awayGoals: number; winnerId: string;
+  kicks: { clubId: string; playerId: string; keeperId: string; scored: boolean }[];
+}
+export type CalendarResult = DetailedResult & { shootout?: PenaltyShootout };

@@ -1,4 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { createModernCareer } from '../../src/domain/roundSimulator';
+import { validateDataPackage } from '../../src/domain/dataset';
+const historicalModernData = validateDataPackage(JSON.parse(readFileSync(new URL('../../public/dados/bra.json', import.meta.url), 'utf8')));
 
 async function download(page: Page) {
   const pending = page.waitForEvent('download');
@@ -11,8 +15,9 @@ async function download(page: Page) {
 async function start(page: Page) {
   await page.goto('/');
   await expect(page.locator('input[name=club]')).toHaveCount(20);
-  await page.locator('input[name=club]').first().check();
-  await page.getByRole('button', { name: 'Iniciar carreira', exact: true }).click();
+  // Preserve the prior multi-club-1 browser contract through an explicit real import.
+  const career = createModernCareer(historicalModernData, historicalModernData.clubs[0].id, 12345);
+  await page.locator('input[type=file]').setInputFiles({ name: 'multi-club-v3.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(career)) });
   await expect(page.locator('#training-focus')).toBeVisible();
 }
 

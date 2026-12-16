@@ -9,6 +9,8 @@ import { ClubName } from '../components/ClubName';
 import RetroPanel from '../components/layout/RetroPanel';
 import RetroTable from '../components/layout/RetroTable';
 import '../styles/market.css';
+import type { CalendarCareer } from '../domain/calendarTypes';
+import { calendarTransferPreview, calendarClubFinance, calendarMarketPlayers } from '../domain/calendar';
 
 type MarketRow = {
   player: Player;
@@ -20,6 +22,7 @@ type MarketRow = {
 };
 type MarketStatus = '' | 'Titular' | 'Reserva' | 'Livre' | 'Observados';
 type MarketScreenProps = {
+  calendar?: CalendarCareer | null;
   career: Career;
   detailed?: DetailedCareer | null;
   active?: boolean;
@@ -59,7 +62,7 @@ function transferBlock(preview: TransferPreview, ownPlayer: boolean, active: boo
   return null;
 }
 
-export default function MarketScreen({ career, detailed, active = false, onActivate, onWatchlist, onTransfer }: MarketScreenProps) {
+export default function MarketScreen({ calendar, career, detailed, active = false, onActivate, onWatchlist, onTransfer }: MarketScreenProps) {
   const overallValue = (player: Player) => detailed?.simulationModel === 'attributes-1' ? playerOverall(player) : player.overall;
   const [search, setSearch] = useState('');
   const [position, setPosition] = useState<Position | ''>('');
@@ -74,16 +77,16 @@ export default function MarketScreen({ career, detailed, active = false, onActiv
   const [error, setError] = useState<string | null>(null);
   const sheetHeading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
-  const managed = Boolean(detailed?.management);
+  const managed = Boolean(calendar || detailed?.management);
   const managedClubId = career.managedClubId;
-  const manager = detailed?.humanManagers?.find(item => item.clubId === managedClubId);
+  const manager = (calendar?.humanManagers ?? detailed?.humanManagers)?.find(item => item.clubId === managedClubId);
   const actor = manager ? { managerId: manager.id, clubId: manager.clubId } : undefined;
-  const finance = managed && detailed ? clubFinance(detailed, managedClubId) : null;
-  const economy = detailed?.management?.economy;
+  const finance = calendar ? calendarClubFinance(calendar, managedClubId) : managed && detailed ? clubFinance(detailed, managedClubId) : null;
+  const economy = calendar?.management.economy ?? detailed?.management?.economy;
   const ledger = economy?.ledger.filter(entry => entry.clubId === managedClubId) ?? [];
   const dynamicClub = economy?.clubs[managedClubId];
   const entryLabel = { transfer: 'Transferência', ticket: 'Bilheteria', wages: 'Folha salarial', prize: 'Premiação', reputation: 'Reputação', capacity: 'Capacidade do estádio' } as const;
-  const allPlayers: MarketRow[] = managed && detailed ? marketPlayers(detailed) : career.clubs.flatMap(club =>
+  const allPlayers: MarketRow[] = calendar ? calendarMarketPlayers(calendar) : managed && detailed ? marketPlayers(detailed) : career.clubs.flatMap(club =>
     club.players.map(player => ({ club, player, value: null, salary: null,
       status: player.sourceStarter ? 'Titular' as const : 'Reserva' as const, watched: false })));
   const query = normalize(search.trim());
@@ -101,8 +104,9 @@ export default function MarketScreen({ career, detailed, active = false, onActiv
       && (!managed || maxSalary === '' || (row.salary !== null && row.salary <= Number(maxSalary)));
   });
   const clubs = [...career.clubs].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  const previewFor = (id: string) => calendar ? calendarTransferPreview(calendar, id, actor!) : transferPreview(detailed!, id, actor);
   const selected = allPlayers.find(row => row.player.id === selectedId);
-  const preview = managed && detailed && selected ? transferPreview(detailed, selected.player.id, actor) : null;
+  const preview = managed && detailed && selected ? previewFor(selected.player.id) : null;
   const ownPlayer = selected?.club.id === managedClubId;
   const blocked = preview ? transferBlock(preview, ownPlayer, active, Number(offer)) : null;
 
@@ -113,7 +117,7 @@ export default function MarketScreen({ career, detailed, active = false, onActiv
   function openPlayer(row: MarketRow, button: HTMLButtonElement) {
     opener.current = button;
     setSelectedId(row.player.id);
-    setOffer(managed && detailed ? String(transferPreview(detailed, row.player.id, actor).askingPrice) : '');
+    setOffer(managed && detailed ? String(previewFor(row.player.id).askingPrice) : '');
     setError(null);
   }
 
@@ -134,7 +138,7 @@ export default function MarketScreen({ career, detailed, active = false, onActiv
     setError(null);
     if (!detailed || !managed || !selected) return;
     const amount = Number(offer);
-    const currentPreview = transferPreview(detailed, selected.player.id, actor);
+    const currentPreview = previewFor(selected.player.id);
     const reason = transferBlock(currentPreview, selected.club.id === managedClubId, active, amount);
     if (reason) { setError(reason); return; }
     if (!window.confirm(`Finalizar a contratação de ${selected.player.name} por ${money.format(amount)}?\nSalário simulado: ${money.format(currentPreview.salary)}.\nA operação altera o elenco e as finanças da carreira.`)) return;
@@ -156,12 +160,12 @@ export default function MarketScreen({ career, detailed, active = false, onActiv
           <div><dt>Capacidade atual do estádio</dt><dd>{number.format(dynamicClub.stadiumCapacity)}</dd></div></>}
       </dl>
       {economy ? <>
-        <p className="table-help">Receitas e despesas são registradas no fechamento da rodada. Variações de reputação/capacidade não movimentam caixa. Valores de simulação, não dados financeiros reais.</p>
+        <p className="table-help">{calendar ? 'Folha mensal única por clube; bilheteria e prêmios por partida/competição.' : 'Receitas e despesas são registradas no fechamento da rodada.'} Variações de reputação/capacidade não movimentam caixa. Valores de simulação, não dados financeiros reais.</p>
         <RetroTable caption="Extrato auditável do clube; entradas positivas e saídas negativas em reais" rows={ledger} rowKey={entry => entry.id}
           className="finance-ledger" columns={[
-            { key: 'round', label: 'Rodada', numeric: true, value: entry => entry.round },
+            { key: 'round', label: calendar ? 'Data' : 'Rodada', value: entry => 'date' in entry ? entry.date.split('-').reverse().join('/') : entry.round },
             { key: 'type', label: 'Lançamento', value: entry => entryLabel[entry.type] },
-            { key: 'competition', label: 'Competição', value: entry => detailed?.competitions?.find(item => item.id === entry.competitionId)?.name ?? '—' },
+            { key: 'competition', label: 'Competição', value: entry => (calendar?.origin.competitions ?? detailed?.competitions)?.find(item => item.id === entry.competitionId)?.name ?? '—' },
             { key: 'amount', label: 'Receita / despesa', numeric: true, value: entry => entry.amount, render: entry => money.format(entry.amount) },
             { key: 'change', label: 'Alteração de estado', value: entry => entry.previous === undefined ? '—' : `${number.format(entry.previous)} → ${number.format(entry.next!)}` },
           ]} />
