@@ -2,37 +2,74 @@ import { useState } from 'react';
 import type { Career } from '../domain/types';
 import type { DetailedCareer, DetailedRound, MatchCommand } from '../domain/detailedTypes';
 import RetroPanel from '../components/layout/RetroPanel';
-import DetailedMatchDetails from '../components/detailed/DetailedMatchDetails';
+import RetroTable from '../components/layout/RetroTable';
 import LiveDecisions from '../components/detailed/LiveDecisions';
+import MatchPitch from '../components/detailed/MatchPitch';
+import MatchScoreboard from '../components/detailed/MatchScoreboard';
+import RoundOverview from '../components/detailed/RoundOverview';
+import LiveMatchStats from '../components/detailed/LiveMatchStats';
+import LiveEventFeed from '../components/detailed/LiveEventFeed';
+import MomentumChart from '../components/MomentumChart';
 
-export default function DetailedLiveRoundScreen({ career, detailed, session, paused, onStart, onPause, onResume, onStep, onFinish, onDecision, lineupError }: {
-  career: Career; detailed: DetailedCareer; session: DetailedRound | null; paused: boolean; lineupError: string | null;
+export default function DetailedLiveRoundScreen({ career, detailed, session, lastRound, paused, speed, onSpeed, onClub, onStart, onPause, onResume, onStep, onFinish, onDecision, lineupError }: {
+  career: Career; detailed: DetailedCareer; session: DetailedRound | null; lastRound: DetailedRound | null;
+  paused: boolean; speed: '1' | '2' | '4' | 'turbo'; onSpeed: (speed: '1' | '2' | '4' | 'turbo') => void; onClub: () => void; lineupError: string | null;
   onStart: () => void; onPause: () => void; onResume: () => void; onStep: () => void; onFinish: () => void; onDecision: (command: MatchCommand) => void;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [tab, setTab] = useState<'match' | 'round'>('match');
+  const [outgoing, setOutgoing] = useState<string | null>(null);
+  const round = session ?? lastRound;
+  const own = round?.matches.find(item => [item.state.home.id, item.state.away.id].includes(career.managedClubId));
+  const selected = round?.matches.find(item => item.fixtureId === selectedId) ?? own ?? round?.matches[0];
+  const match = selected?.state;
   const name = (id: string) => career.clubs.find(club => club.id === id)?.name ?? id;
-  if (!session) {
-    const last = career.fixtures.find(f => f.round === career.round - 1 && [f.homeId, f.awayId].includes(career.managedClubId));
-    const result = last && detailed.results[last.id];
-    return <div><RetroPanel title="Rodada ao vivo">
-      {career.fixtures.some(f => f.round === career.round) ? <><p>Motor detalhado: acréscimos, decisões e cinco substituições. Consulte as outras abas sem perder a partida.</p><button type="button" className="primary" onClick={onStart} disabled={!!lineupError}>Iniciar ao vivo</button>{lineupError && <p className="error">{lineupError}</p>}</> : <p>Temporada encerrada.</p>}
-    </RetroPanel>{last && result && <DetailedMatchDetails career={career} result={result} homeId={last.homeId} awayId={last.awayId} />}</div>;
-  }
-  const own = session.matches.find(item => [item.state.home.id, item.state.away.id].includes(career.managedClubId));
-  const selected = session.matches.find(item => item.fixtureId === selectedId) ?? own ?? session.matches[0];
-  return <div className="detailed-live-layout">
-    <RetroPanel title={`Rodada ${session.round} ao vivo`} aside={<strong className="live-minute">{session.minute}′ · {paused ? 'Pausada' : 'Em andamento'}</strong>}>
-      <div className="live-controls" aria-label="Controles da rodada ao vivo">
-        <button type="button" onClick={paused ? onResume : onPause}>{paused ? 'Continuar' : 'Pausar'}</button>
-        <button type="button" onClick={onStep} disabled={!paused}>Avançar minuto</button>
-        <button type="button" className="primary" onClick={onFinish}>Finalizar rodada</button>
+  const playerName = (id: string) => career.clubs.flatMap(club => club.players).find(player => player.id === id)?.name ?? id;
+  const closed = !session;
+  const summaryRound = round?.round ?? career.round - 1;
+  const finals = career.fixtures.filter(fixture => fixture.round === summaryRound && fixture.result);
+  const last = finals.find(fixture => [fixture.homeId, fixture.awayId].includes(career.managedClubId));
+  const result = match?.result ?? (last ? detailed.results[last.id] : undefined);
+  const ratings = match ? [match.home, match.away].flatMap(team => Object.values(team.players).map(player => ({ id: player.player.id, name: player.player.name, team: name(team.id), rating: player.enteredAt === null ? null : player.rating })))
+    : Object.entries(result?.ratings ?? {}).map(([id, rating]) => ({ id, name: playerName(id), team: name(career.clubs.find(club => club.players.some(player => player.id === id))!.id), rating }));
+  const postGame = <RetroPanel title="Resumo da rodada" className="post-round-summary">
+    {result?.mvp && <p className="match-mvp"><strong>MVP:</strong> {playerName(result.mvp.playerId)} · nota {result.mvp.rating.toFixed(1)}</p>}
+    <div className="screen-actions"><button type="button" className="primary" onClick={onClub}>Voltar ao Clube</button>{career.fixtures.some(f => f.round === career.round) && <button type="button" onClick={() => {setTab('match');onStart();}} disabled={!!lineupError}>Acompanhar próxima rodada</button>}</div>
+    <details open><summary>Notas de todos os jogadores</summary><h3>Notas dos jogadores</h3><RetroTable caption="Notas finais; quem não jogou aparece sem nota" rows={ratings} rowKey={row => row.id} className="final-ratings" columns={[
+      { key: 'name', label: 'Jogador', value: row => row.name }, { key: 'team', label: 'Clube', value: row => row.team },
+      { key: 'rating', label: 'Nota', numeric: true, value: row => row.rating ?? -1, render: row => row.rating === null ? 'Não jogou' : row.rating.toFixed(1) },
+    ]} /></details>
+    <details><summary>Placares finais da rodada</summary><ul className="final-score-list">{finals.map(fixture => <li key={fixture.id}>{name(fixture.homeId)} <strong className="numeric">{fixture.result!.homeGoals} × {fixture.result!.awayGoals}</strong> {name(fixture.awayId)}</li>)}</ul></details>
+  </RetroPanel>;
+
+  if (!round || !match) return <div className="live-round-center"><RetroPanel title="Rodada ao vivo">
+    {career.fixtures.some(f => f.round === career.round) ? <><p>Campo, decisões e classificação ao vivo no motor detalhado.</p><button type="button" className="primary" onClick={onStart} disabled={!!lineupError}>Iniciar ao vivo</button>{lineupError && <p className="error">{lineupError}</p>}</> : <p>Temporada encerrada.</p>}
+  </RetroPanel>{result && postGame}</div>;
+
+  function chooseSubstitute(id: string) { onPause(); setOutgoing(id); document.getElementById('coach-panel')?.scrollIntoView({ block: 'nearest' }); }
+  return <div className="live-round-center">
+    <MatchScoreboard career={career} match={match} />
+    {session && <div className="live-command-bar live-controls" aria-label="Controles da rodada ao vivo">
+      <button type="button" onClick={paused ? onResume : onPause}>{paused ? 'Continuar' : 'Pausar'}</button>
+      <button type="button" onClick={onStep} disabled={!paused}>Avançar minuto</button>
+      <label>Velocidade<select aria-label="Velocidade da simulação" value={speed} onChange={event => onSpeed(event.target.value as typeof speed)}><option value="1">1x</option><option value="2">2x</option><option value="4">4x</option><option value="turbo">Turbo</option></select></label>
+      <button type="button" className="primary" onClick={() => {if (window.confirm('Simular o restante da rodada sem novas decisões?')) onFinish();}}>Simular Restante</button>
+      {own && <a className="coach-jump" href="#coach-panel">Comandos do técnico</a>}
+    </div>}
+    <nav className="sub-nav live-subtabs" aria-label="Consultar rodada ao vivo"><button type="button" aria-pressed={tab === 'match'} onClick={() => setTab('match')}>Minha Partida</button><button type="button" aria-pressed={tab === 'round'} onClick={() => setTab('round')}>Jogos da Rodada & Tabela ao Vivo</button></nav>
+    {tab === 'round' ? <RoundOverview career={career} round={round} onSelect={id => {setSelectedId(id);setTab('match');}} /> : <>
+      {!own && <p className="screen-note">Seu clube folga nesta rodada. Acompanhando outra partida.</p>}
+      {own && selected?.fixtureId !== own.fixtureId && <button type="button" onClick={() => setSelectedId(own.fixtureId)}>Voltar à minha partida</button>}
+      <div className="match-center-grid">
+        <section className="field-column" aria-label="Campo e fluxo"><RetroPanel title="Campo tático"><MatchPitch key={selected!.fixtureId} match={match} managedClubId={career.managedClubId} onChooseSubstitute={chooseSubstitute} /></RetroPanel>
+          <RetroPanel title="Fluxo de jogo"><MomentumChart key={selected!.fixtureId} points={match.result.momentumByMinute} events={match.result.events} homeName={name(match.home.id)} awayName={name(match.away.id)} playerNames={Object.fromEntries(career.clubs.flatMap(club => club.players.map(player => [player.id, player.name])))} /></RetroPanel>
+        </section>
+        <section className="data-column" aria-label="Estatísticas e narração"><RetroPanel title="Estatísticas da partida"><LiveMatchStats result={match.result} homeName={name(match.home.id)} awayName={name(match.away.id)} /></RetroPanel><RetroPanel title="Lances ao vivo"><LiveEventFeed result={match.result} career={career} match={match} /></RetroPanel></section>
+        {session && own && <aside id="coach-panel" className="coach-column" aria-label="Comandos do técnico"><LiveDecisions match={own.state} managedClubId={career.managedClubId} onDecision={onDecision} disabled={own.state.status === 'finished'} outgoingPlayerId={outgoing} onOutgoingConsumed={() => setOutgoing(null)} /></aside>}
       </div>
-      <div className="round-scoreboard" aria-label="Placares ao vivo">{session.matches.map(({ fixtureId, state }) => <button key={fixtureId} type="button" aria-pressed={selected?.fixtureId === fixtureId} onClick={() => setSelectedId(fixtureId)}>
-        <span>{name(state.home.id)}</span><strong className="numeric">{state.result.homeGoals} × {state.result.awayGoals}</strong><span>{name(state.away.id)}</span><small>{state.status === 'finished' ? 'Fim' : `${state.minute}′`}</small>
-      </button>)}</div>
-    </RetroPanel>
-    {!own && <p>Seu clube folga nesta rodada. Acompanhe as outras partidas.</p>}
-    {own && <LiveDecisions match={own.state} managedClubId={career.managedClubId} onDecision={onDecision} disabled={own.state.status === 'finished'} />}
-    {selected && <DetailedMatchDetails career={career} result={selected.state.result} homeId={selected.state.home.id} awayId={selected.state.away.id} match={selected.state} />}
+      {closed && postGame}
+    </>}
+    {tab === 'round' && session && own && <details id="coach-panel" className="round-coach" open><summary>Comandos do técnico</summary><LiveDecisions match={own.state} managedClubId={career.managedClubId} onDecision={onDecision} disabled={own.state.status === 'finished'} /></details>}
+    {closed && tab === 'round' && <button type="button" className="primary" onClick={onClub}>Voltar ao Clube</button>}
   </div>;
 }

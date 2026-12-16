@@ -4,7 +4,7 @@
 
 O projeto está em https://github.com/yonleo/futbola (público). Identificar-se como Messi ajuda a contextualizar a conversa, mas não comprova conta GitHub nem concede permissão de escrita. Cada colaborador usa suas próprias contas GitHub e Claude; nunca envie senhas, tokens ou códigos de autenticação pelo chat.
 
-A implementação integrada está na branch `feat/motor-detalhado-interface`, baseada em `setup/importacao-projeto`. **Enquanto o pull request não for incorporado, a main contém somente o README inicial**, não o jogo. Confira o estado atual do remoto antes de escolher a branch. O Git não transfere o histórico do chat nem a memória do assistente: leia `CLAUDE.md` e `PROGRESSO.md` da branch correta.
+A implementação integrada foi incorporada à `main` pelo PR inicial. A branch `feat/motor-detalhado-interface` contém também a correção posterior de exportação de saves com muitas decisões, em revisão separada: https://github.com/yonleo/futbola/pull/2. Os comandos abaixo clonam essa branch com a correção; depois de sua incorporação, pode-se partir da main atualizada. Confira o estado atual do remoto antes de escolher a branch. O Git não transfere o histórico do chat nem a memória do assistente: leia `CLAUDE.md` e `PROGRESSO.md` da branch correta.
 
 ## O que autorizar no novo computador
 
@@ -75,7 +75,7 @@ Os testes de navegador usam Edge instalado. Com o servidor ativo, execute `npm r
 
 ## Primeiro pedido no novo chat
 
-> Sou Messi, estou no segundo computador e ainda não tenho a pasta do projeto. Quero colaborar em https://github.com/yonleo/futbola. Confira as ferramentas e o remoto, ajude a escolher uma pasta nova e peça acesso antes de agir nela. A implementação está na branch feat/motor-detalhado-interface enquanto não houver merge. Use minha própria conta GitHub; não peça tokens pelo chat. Depois do clone, leia CLAUDE.md, PROGRESSO.md, docs/segundo-computador.md e docs/dados-locais.md. Preserve arquivos locais, explique dependências/dados e valide o jogo antes de começar minha tarefa. Não execute legado, não envie dados privados e não faça merge em main.
+> Sou Messi, estou no segundo computador e ainda não tenho a pasta do projeto. Quero colaborar em https://github.com/yonleo/futbola. Confira as ferramentas e o remoto, ajude a escolher uma pasta nova e peça acesso antes de agir nela. A integração já está na main; a branch feat/motor-detalhado-interface inclui a correção posterior do save enquanto o PR de correção não for incorporado. Use minha própria conta GitHub; não peça tokens pelo chat. Depois do clone, leia CLAUDE.md, PROGRESSO.md, docs/segundo-computador.md e docs/dados-locais.md. Preserve arquivos locais, explique dependências/dados e valide o jogo antes de começar minha tarefa. Não execute legado, não envie dados privados e não faça merge em main.
 
 ## Rotina de colaboração
 
