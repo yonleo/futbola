@@ -10,7 +10,7 @@ Validação final executada: npm test com fonte externa, 98/98 aprovados, zero i
 
 Calibração final: 28 cenários × 200 seeds = 5.600 simulações (inclui referências repetidas). Paridade: 2,75 gols/21,155 chutes/2,8924 xG; 7% 0×0, 2% diferença ≥4; vitórias/empates/derrotas 35,5%/27%/37,5%. Expulsão no início reduz posse de 49,99% para 42,67%, chutes de 10,62 para 7,685 e vitórias de 35,5% para 24,5%. Cinco trocas aos 60 com titulares em energia 30 aumentam chutes da janela final de 3,075 para 3,64 e xG de 0,3945 para 0,5152. Todos os invariantes instrumentados sem falhas. Detalhes numéricos, ajustes e limites em docs/relatorio-calibracao-events-1.md. Balanço provisório, não validado por dados empíricos; circulação alta não garante vitória, e a hierarquia extrema gera muitas goleadas. Pancadas não persistem, acréscimos são fixados no início e não há abandono por mínimo de atletas.
 
-Publicação ainda pendente neste registro; não abrir PR nem fazer merge em main sem pedido. Próximo passo: concluir revisão do diff e publicar somente fontes/testes/documentação da tarefa, preservando dados locais, referências, builds e saves fora do Git.
+Implementação registrada no commit 6bab4d3. Demo pública node --import tsx scripts/demo-detailed.ts também executada: dez partidas encerradas no relógio comum 97′, classificação/artilharia geradas e save validado/reaberto para a rodada 2. UTF-8 e diff conferidos; busca por padrões comuns de credenciais sem ocorrências (não auditoria exaustiva). Dados locais, referências, builds e saves ficaram fora do commit. Publicação ainda pendente neste registro; não abrir PR nem fazer merge em main sem pedido.
 
 ## Gestão de competições e mercado — validada, 16/12/2026
 
