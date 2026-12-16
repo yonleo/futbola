@@ -13,7 +13,20 @@ export interface Club {
   id: string; name: string; country: string; state: string; sourceLevel: number; reputation: number;
   stadium: string; capacity: number; crest?: string; players: Player[];
 }
+export interface Competition {
+  id: string; name: string; tier: number; promotionSlots: number; relegationSlots: number; clubIds: string[];
+  season: number; selection: string; doubleRound: boolean;
+}
+export interface HumanManager { id: string; name: string; clubId: string }
+export interface ModernDataset {
+  schemaVersion: 2; namespace: string;
+  source: { name: string; version: string; importedAt: string; selectedClubCount: number; selectedPlayerCount: number; sha256?: string; license?: string };
+  competitions: Competition[]; clubs: Club[];
+  provenance?: ModernDataset['source'][];
+}
+// Compatibility contract for immutable mvp-1 datasets/saves.
 export interface Dataset {
+  competitions?: Competition[]; humanManagers?: HumanManager[];
   schemaVersion: 1; source: { name: string; version: string; sha256: string; license: string };
   competition: { id: string; name: string; season: number; selection: string; doubleRound: boolean };
   clubs: Club[];
@@ -41,8 +54,9 @@ export interface MatchState {
   // xG permanece sem arredondar até o término, para preservar mvp-1.
   readonly result: MatchResult;
 }
-export interface Fixture { id: string; round: number; homeId: string; awayId: string; result: MatchResult | null }
+export interface Fixture { competitionId?: string; id: string; round: number; homeId: string; awayId: string; result: MatchResult | null }
 export interface Career {
+  competitions?: Competition[]; humanManagers?: HumanManager[];
   schemaVersion: 1; engineVersion: 'mvp-1'; seed: number; source: Dataset['source']; competition: Dataset['competition'];
   managedClubId: string; clubs: Club[]; lineup: string[]; mentality: Mentality; round: number; fixtures: Fixture[];
 }

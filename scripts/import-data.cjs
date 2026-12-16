@@ -19,8 +19,70 @@ function csv(text) {
   if (cell || row.length) { row.push(cell.replace(/\r$/, '')); rows.push(row); }
   return rows.filter(r => r.some(c => c.trim()));
 }
+function slug(value) {
+  const normalized = value.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 70);
+  return normalized && !['constructor', 'prototype', 'merged'].includes(normalized) ? normalized : `item-${hash(value).toString(16)}`;
+}
+function assertNamespace(namespace) {
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(namespace) || namespace.length > 100 || ['constructor', 'prototype', 'merged'].includes(namespace)) throw Error('Namespace inválido: use uma origem própria, como custom-owner; bra é reservado ao recorte brasileiro da fonte.');
+}
+// Explicit, non-destructive adapter; keeps legacy strengths and original data untouched.
+function toDataPackage(data, { namespace = 'bra', importedAt = new Date().toISOString() } = {}) {
+  assertNamespace(namespace);
+  if (data.schemaVersion !== 1 || !Array.isArray(data.clubs) || !data.competition) throw Error('Conversão exige dataset clássico schemaVersion 1.');
+  const clubMap = new Map(), seenPlayers = new Set(), newIds = new Set();
+  const clubs = data.clubs.map(club => {
+    if (clubMap.has(club.id)) throw Error('ID de clube duplicado na origem: ' + club.id);
+    const clubId = `${namespace}:${slug(club.id.split('/').at(-1))}`;
+    if (newIds.has(clubId)) throw Error('Colisão de clubes normalizados: ' + clubId);
+    newIds.add(clubId); clubMap.set(club.id, clubId);
+    const counts = new Map();
+    for (const player of club.players) counts.set(slug(player.name), (counts.get(slug(player.name)) || 0) + 1);
+    const players = club.players.map(player => {
+      if (seenPlayers.has(player.id) || player.clubId !== club.id) throw Error('ID ou vínculo de jogador inválido na origem: ' + player.id);
+      seenPlayers.add(player.id);
+      const nameSlug = slug(player.name);
+      const suffix = counts.get(nameSlug) > 1 ? '-' + crypto.createHash('sha256').update(`${player.id}:${player.name.normalize('NFC')}:${player.position}:${player.country}`).digest('hex').slice(0, 12) : '';
+      const id = `${clubId}:${nameSlug}${suffix}`;
+      if (newIds.has(id)) throw Error('Colisão de IDs de jogadores: ' + id);
+      newIds.add(id);
+      return { ...player, id, clubId, attributes: { ...player.attributes }, traits: [...player.traits] };
+    });
+    return { ...club, id: clubId, players };
+  });
+  const competition = data.competition;
+  const competitionId = `${namespace}:${slug(competition.id)}`;
+  if (newIds.has(competitionId)) throw Error('Colisão de ID da competição: ' + competitionId);
+  return {
+    schemaVersion: 2, namespace,
+    source: { name: data.source.name, version: data.source.version, importedAt, selectedClubCount: clubs.length, selectedPlayerCount: clubs.reduce((sum, club) => sum + club.players.length, 0), sha256: data.source.sha256, license: data.source.license },
+    competitions: [{ ...competition, id: competitionId, tier: 1, promotionSlots: 0, relegationSlots: 0, clubIds: [...clubMap.values()] }], clubs,
+  };
+}
+async function writeDataPackage(data, outputDirectory = path.join(root, 'public/dados')) {
+  const { tsImport } = require('tsx/esm/api');
+  const contracts = await tsImport('../src/domain/dataset.ts', { parentURL: require('node:url').pathToFileURL(__filename).href });
+  const validated = contracts.validateDataPackage(data);
+  const manifestPath = path.join(outputDirectory, 'manifest.json');
+  const previous = fs.existsSync(manifestPath) ? contracts.validatePackageManifest(JSON.parse(fs.readFileSync(manifestPath, 'utf8'))) : { version: 1, packages: [] };
+  const entry = { id: validated.namespace, namespace: validated.namespace, path: `${validated.namespace}.json`, name: validated.source.name };
+  if (previous.packages.some(pack => (pack.namespace === entry.namespace || pack.path === entry.path) && pack.id !== entry.id)) throw Error('Colisão com pacote já listado no manifesto.');
+  const manifest = contracts.validatePackageManifest({ version: 1, packages: [...previous.packages.filter(pack => pack.id !== entry.id), entry] });
+  fs.mkdirSync(outputDirectory, { recursive: true });
+  fs.writeFileSync(path.join(outputDirectory, entry.path), JSON.stringify(validated));
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+  console.log(`Pacote ${entry.id}: ${validated.source.selectedClubCount} clubes e ${validated.source.selectedPlayerCount} jogadores; manifesto atualizado. Base histórica preservada.`);
+}
 async function main() {
-  const input = process.argv[2] ? path.resolve(process.argv[2]) : path.join(root, 'referencias/brasfoot-next/database-main.zip');
+  const args = process.argv.slice(2);
+  const namespaceIndex = args.indexOf('--namespace');
+  const namespace = namespaceIndex >= 0 ? args[namespaceIndex + 1] : 'bra';
+  assertNamespace(namespace);
+  if (args[0] === '--from-local') {
+    if (!args[1]) throw Error('Informe explicitamente o caminho do dataset clássico após --from-local.');
+    return writeDataPackage(toDataPackage(JSON.parse(fs.readFileSync(path.resolve(args[1]), 'utf8')), { namespace }));
+  }
+  const input = args[0] && !args[0].startsWith('--') ? path.resolve(args[0]) : path.join(root, 'referencias/brasfoot-next/database-main.zip');
   const bytes = fs.readFileSync(input); const zip = await JSZip.loadAsync(bytes);
   const base = 'database-main/';
   async function text(n) { const entry = zip.file(base + n); if (!entry) throw Error('Arquivo obrigatório ausente: ' + n); return (await entry.async('string')).replace(/^﻿/, ''); }
@@ -72,17 +134,14 @@ async function main() {
   const selected = clubs.sort((a, b) => b.sourceLevel - a.sourceLevel || a.id.localeCompare(b.id)).slice(0, 20).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   if (selected.length !== 20) throw Error('Recorte exige 20 clubes');
   const data = { schemaVersion: 1, source: { name: manifest.name, version: manifest.version, sha256: crypto.createHash('sha256').update(bytes).digest('hex'), license: 'CC BY-SA 4.0' }, competition: { id: 'bra-mvp', name: 'Liga de teste', season: 2027, selection: '20 clubes brasileiros de maior level na fonte; desempate por ID. Não representa a composição oficial da Série A.', doubleRound: true }, clubs: selected };
-  // Reutiliza o contrato de save antes de publicar dados que não poderiam ser salvos.
-  const { tsImport } = require('tsx/esm/api');
-  const { createCareer } = await tsImport('../src/domain/game.ts', { parentURL: require('node:url').pathToFileURL(__filename).href });
-  const { encodeSave } = await tsImport('../src/domain/save.ts', { parentURL: require('node:url').pathToFileURL(__filename).href });
-  encodeSave(createCareer(data, selected[0].id, 1));
-  fs.mkdirSync(path.join(root, 'src/data'), { recursive: true }); fs.mkdirSync(path.join(root, 'public/dados'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'src/data/brazil-mvp.json'), JSON.stringify(data));
-  fs.writeFileSync(path.join(root, 'public/dados/LICENSE.txt'), await text('LICENSE'));
+  // Only the external runtime package is generated. Never rewrite historical hash fixtures.
+  await writeDataPackage(toDataPackage(data, { namespace }));
+  const licensePath = path.join(root, 'public/dados/LICENSE.txt');
+  if (!fs.existsSync(licensePath)) fs.writeFileSync(licensePath, await text('LICENSE'));
+  else if (fs.readFileSync(licensePath, 'utf8') !== await text('LICENSE')) warnings.push('Licença da fonte difere de LICENSE.txt; revisar atribuição manualmente, arquivo existente preservado.');
   const report = { sourceVersion: manifest.version, sourceSha256: data.source.sha256, brazilClubsValidated: clubs.length, selected: selected.map(c => ({ id: c.id, players: c.players.length })), selection: data.competition.selection, warnings, attributes: 'Gerados deterministicamente para teste. Potencial não define força atual.' };
   fs.mkdirSync(path.join(root, 'docs'), { recursive: true }); fs.writeFileSync(path.join(root, 'docs/importacao-mvp.json'), JSON.stringify(report, null, 2));
   console.log(`Importados ${selected.length} clubes e ${selected.reduce((s, c) => s + c.players.length, 0)} jogadores; ${clubs.length} clubes brasileiros validados; ${warnings.length} avisos.`);
 }
-module.exports = { csv };
+module.exports = { csv, slug, toDataPackage, writeDataPackage };
 if (require.main === module) main().catch(e => { console.error(e.message); process.exitCode = 1; });

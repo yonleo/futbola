@@ -1,8 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
+import { loadLegacyCareer } from './legacyCareer';
 async function start(page: Page) {
   await page.goto('/');
-  await page.locator('input[name=club]').first().check();
-  await page.getByRole('button', { name: 'Iniciar carreira', exact: true }).click();
+  await loadLegacyCareer(page);
   await expect(page.getByRole('heading', { name: 'Escalação 4-3-3', exact: true })).toBeVisible();
 }
 async function download(page: Page) {
@@ -18,12 +18,14 @@ test('retrô: rodada persiste entre abas, pausa estável e resultado igual ao mo
   page.on('pageerror', error => errors.push(error.message));
   await start(page);
   const original = await download(page);
-  await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
+  expect(original.engineVersion).toBe('mvp-1');
+  expect(original.schemaVersion).toBe(1);
+  await page.getByRole('button', { name: 'Simular rodada rapidamente', exact: true }).click();
   const quick = await download(page);
   page.once('dialog', dialog => dialog.accept());
   await page.locator('input[type=file]').setInputFiles({ name: 'base.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(original)) });
   await expect(page.getByRole('status')).toHaveText('Carreira carregada.');
-  await page.getByRole('button', { name: 'Acompanhar ao vivo', exact: true }).click();
+  await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
   await expect(page.locator('.mini-score')).toBeVisible();
   await expect.poll(async () => Number((await page.locator('.mini-score .clock').innerText()).replace('′', ''))).toBeGreaterThan(0);
   await page.getByRole('button', { name: 'Pausar', exact: true }).click();

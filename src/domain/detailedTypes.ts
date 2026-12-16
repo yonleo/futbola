@@ -1,4 +1,4 @@
-import type { Career, Club, Player } from './types';
+import type { Career, Club, Player, Competition, HumanManager, ModernDataset } from './types';
 import type { Tactics, FormationSlot } from './tactics';
 import type { PlayerActions } from './ratings';
 
@@ -122,7 +122,16 @@ export interface PlayerCareerRecord {
 }
 // Migração explícita: origin preserva integralmente o estado mvp-1 no ponto da migração.
 // Resultados novos não são convertidos em gols/chutes fictícios do formato antigo.
+export interface ManagerState { lineup: string[]; tactics: Tactics; trainingFocus: import('./development').TrainingFocus }
+export interface ModernCareer extends DetailedCareer {
+  architectureVersion: 'multi-club-1'; schemaVersion: 3;
+  competitions: Competition[]; humanManagers: HumanManager[]; managerStates: Record<string, ManagerState>;
+  management: import('./management').Management & { economy: import('./economy').Economy };
+}
 export interface DetailedCareer {
+  architectureVersion?: 'multi-club-1';
+  competitions?: Competition[]; humanManagers?: HumanManager[]; managerStates?: Record<string, ManagerState>;
+  datasetSource?: ModernDataset['source']; datasetNamespace?: string; datasetProvenance?: ModernDataset['source'][];
   simulationModel?: SimulationModel;
   attributeDevelopment?: {
     model: 'attributes-1';
@@ -147,8 +156,9 @@ export interface DetailedRound {
   minute: number;
   status: 'playing' | 'paused' | 'finished';
   managedClubId: string;
+  humanManagers?: HumanManager[];
   careerFingerprint: string;
   matches: { fixtureId: string; state: DetailedMatch }[];
 }
-export interface RoundDecision { fixtureId: string; command: MatchCommand }
+export interface RoundDecision { managerId?: string; clubId?: string; fixtureId: string; command: MatchCommand }
 export type MatchInput = { home: Club; away: Club; options: MatchOptions };

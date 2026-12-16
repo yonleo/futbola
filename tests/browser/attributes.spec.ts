@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { loadLegacyCareer } from './legacyCareer';
 async function save(page: Page) {
   const pending = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Salvar', exact: true }).click();
@@ -12,8 +13,8 @@ async function load(page: Page, source: unknown) {
   await expect(page.locator('.status-strip .status')).toHaveText('Carreira carregada.');
 }
 async function start(page: Page) {
-  await page.goto('/'); await page.locator('input[name=club]').first().check();
-  await page.getByRole('button', { name: 'Iniciar carreira', exact: true }).click();
+  await page.goto('/');
+  await loadLegacyCareer(page);
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Ativar motor detalhado', exact: true }).click();
 }
@@ -38,11 +39,11 @@ test('attributes: ativação explícita, ficha 18 atributos, treino, pausa e ret
   expect(initial.simulationModel).toBe('attributes-1'); expect(initial.origin).toEqual(old.origin);
   expect(initial.attributeDevelopment.focus).toBe('passing');
   expect(Object.keys(initial.attributeDevelopment.players)).toHaveLength(648);
-  await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
+  await page.getByRole('button', { name: 'Simular rodada rapidamente', exact: true }).click();
   const quick = await save(page); expect(quick.round).toBe(2);
   expect(Object.values(quick.results).every((r: any) => r.simulationModel === 'attributes-1')).toBe(true);
   await load(page, initial);
-  await page.getByRole('button', { name: 'Acompanhar ao vivo', exact: true }).click();
+  await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
   await page.getByRole('button', { name: 'Pausar', exact: true }).click();
   await page.getByRole('button', { name: 'Elenco & Tática', exact: true }).click();
   await expect(page.locator('#training-focus')).toBeDisabled();

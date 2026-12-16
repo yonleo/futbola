@@ -13,7 +13,7 @@ import MomentumChart from '../components/MomentumChart';
 
 export default function DetailedLiveRoundScreen({ career, detailed, session, lastRound, paused, speed, onSpeed, onClub, onStart, onPause, onResume, onStep, onFinish, onDecision, lineupError }: {
   career: Career; detailed: DetailedCareer; session: DetailedRound | null; lastRound: DetailedRound | null;
-  paused: boolean; speed: '1' | '2' | '4' | 'turbo'; onSpeed: (speed: '1' | '2' | '4' | 'turbo') => void; onClub: () => void; lineupError: string | null;
+  paused: boolean; speed: '1' | '2' | '4' | '8'; onSpeed: (speed: '1' | '2' | '4' | '8') => void; onClub: () => void; lineupError: string | null;
   onStart: () => void; onPause: () => void; onResume: () => void; onStep: () => void; onFinish: () => void; onDecision: (command: MatchCommand) => void;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -52,8 +52,8 @@ export default function DetailedLiveRoundScreen({ career, detailed, session, las
     {session && <div className="live-command-bar live-controls" aria-label="Controles da rodada ao vivo">
       <button type="button" onClick={paused ? onResume : onPause}>{paused ? 'Continuar' : 'Pausar'}</button>
       <button type="button" onClick={onStep} disabled={!paused}>Avançar minuto</button>
-      <label>Velocidade<select aria-label="Velocidade da simulação" value={speed} onChange={event => onSpeed(event.target.value as typeof speed)}><option value="1">1x</option><option value="2">2x</option><option value="4">4x</option><option value="turbo">Turbo</option></select></label>
-      <button type="button" className="primary" onClick={() => {if (window.confirm('Simular o restante da rodada sem novas decisões?')) onFinish();}}>Simular Restante</button>
+      <label>Velocidade<select aria-label="Velocidade da simulação" value={speed} onChange={event => onSpeed(event.target.value as typeof speed)}><option value="1">1x</option><option value="2">2x</option><option value="4">4x</option><option value="8">8x</option></select></label>
+      <button type="button" onClick={() => {if (window.confirm('Simular o restante da rodada sem novas decisões?')) onFinish();}}>Simular Restante</button>
       {own && <a className="coach-jump" href="#coach-panel">Comandos do técnico</a>}
     </div>}
     <nav className="sub-nav live-subtabs" aria-label="Consultar rodada ao vivo"><button type="button" aria-pressed={tab === 'match'} onClick={() => setTab('match')}>Minha Partida</button><button type="button" aria-pressed={tab === 'round'} onClick={() => setTab('round')}>Jogos da Rodada & Tabela ao Vivo</button></nav>

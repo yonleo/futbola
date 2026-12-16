@@ -1,3 +1,11 @@
+import { assertNoOverlaps, competitionSchedule, isModernCareer, normalizedCompetitions, validateCompetitions } from './architecture';
+import { createEconomy, applyRoundEconomy } from './economy';
+import { createCareer } from './game';
+import type { Dataset, ModernDataset } from './types';
+import type { ModernCareer } from './detailedTypes';
+export { isModernCareer, requireManager, addHumanManager, setManagerLineup, setManagerTactics, setManagerTrainingFocus } from './architecture';
+export type { ManagerActor } from './architecture';
+export { updateStadiumCapacity } from './economy';
 import { currentClubs, ratingTotals, simulationFingerprint } from './management';
 import { autoLineup, standings } from './game';
 import { hash } from './random';
@@ -17,6 +25,27 @@ export function migrateCareer(career: Career): DetailedCareer {
   for (const fixture of career.fixtures) for (const event of fixture.result?.events ?? []) if (event.type === 'goal') players[event.playerId].goals++;
   return { schemaVersion: 2, engineVersion: 'detailed-1', simulationModel: 'events-1', origin: structuredClone(career), round: career.round, results: {}, players, tactics: { ...DEFAULT_TACTICS, mentality: career.mentality } };
 }
+// The classic constructor stays untouched: only this API starts the new architecture.
+export function createModernCareer(dataset: Dataset | ModernDataset, clubId: string, seed: number, name = 'Treinador'): ModernCareer {
+  const competitions = normalizedCompetitions(dataset);
+  validateCompetitions(competitions, dataset.clubs.map(c => c.id));
+  if (!competitions.some(c => c.clubIds.includes(clubId))) throw new Error('Clube não participante.');
+  if (!name.trim() || name.length > 200) throw new Error('Nome de treinador inválido.');
+  const compatibility: Dataset = dataset.schemaVersion === 1 ? dataset : {
+    schemaVersion: 1, source: { name: dataset.source.name.slice(0,100), version: dataset.source.version.slice(0,40), sha256: '0'.repeat(64), license: 'local-package' },
+    competition: competitions[0], clubs: dataset.clubs,
+  };
+  const origin = createCareer(compatibility, clubId, seed);
+  const humanManagers = [{ id: 'manager-1', name: name.trim(), clubId }];
+  origin.competition = { id: origin.competition.id, name: origin.competition.name, season: origin.competition.season, selection: origin.competition.selection, doubleRound: origin.competition.doubleRound };
+  origin.competitions = structuredClone(competitions); origin.humanManagers = structuredClone(humanManagers);
+  origin.fixtures = competitionSchedule(competitions);
+  const base = activateIndividualAttributes(migrateCareer(origin));
+  return { ...base, architectureVersion: 'multi-club-1', schemaVersion: 3, competitions, humanManagers,
+    ...(dataset.schemaVersion === 2 ? { datasetSource: structuredClone(dataset.source), datasetNamespace: dataset.namespace, ...(dataset.provenance ? { datasetProvenance: structuredClone(dataset.provenance) } : {}) } : {}),
+    managerStates: { 'manager-1': { lineup: [...origin.lineup], tactics: { ...base.tactics }, trainingFocus: 'balanced' } },
+    management: { startedRound: 1, watchlist: [], transfers: [], ratingTotals: {}, economy: createEconomy(origin.clubs) } };
+}
 // Explicit opt-in; importing or resuming an old career never activates this model.
 export function activateIndividualAttributes(career: DetailedCareer): DetailedCareer {
   if (career.simulationModel === 'attributes-1' && career.attributeDevelopment) return career;
@@ -25,6 +54,7 @@ export function activateIndividualAttributes(career: DetailedCareer): DetailedCa
   return { ...structuredClone(career), simulationModel: 'attributes-1', attributeDevelopment: { model: 'attributes-1', players, focus: 'balanced' } };
 }
 export function setTrainingFocus(career: DetailedCareer, focus: TrainingFocus): DetailedCareer {
+  if (isModernCareer(career)) throw new Error('Use setManagerTrainingFocus com treinador e clube explícitos.');
   if (career.simulationModel !== 'attributes-1' || !career.attributeDevelopment || !Object.hasOwn(TRAINING_FOCI, focus)) throw new Error('Foco de treino inválido ou atributos não ativados.');
   return { ...career, attributeDevelopment: { ...career.attributeDevelopment, focus } };
 }
@@ -33,20 +63,26 @@ function eligibleClub(club: Club, career: DetailedCareer): Club {
 }
 export function startRound(career: DetailedCareer): DetailedRound {
   const fixtures = career.origin.fixtures.filter(fixture => fixture.round === career.round);
+  if (isModernCareer(career)) assertNoOverlaps(career.origin.fixtures);
   if (!fixtures.length) throw new Error('A temporada já terminou.');
   if (fixtures.some(fixture => fixture.result || career.results[fixture.id])) throw new Error('Rodada já processada.');
   const energy = Object.fromEntries(Object.entries(career.players).map(([id, record]) => [id, record.energy]));
   return { stateVersion: 2, engineVersion: 'detailed-1', round: career.round, minute: 0, status: 'playing', managedClubId: career.origin.managedClubId,
+    ...(isModernCareer(career) ? { humanManagers: structuredClone(career.humanManagers) } : {}),
     careerFingerprint: simulationFingerprint(career), matches: fixtures.map(fixture => {
       const home = eligibleClub(currentClubs(career).find(club => club.id === fixture.homeId)!, career);
       const away = eligibleClub(currentClubs(career).find(club => club.id === fixture.awayId)!, career);
-      const ownHome = home.id === career.origin.managedClubId, ownAway = away.id === career.origin.managedClubId;
-      const originalLineup = career.lineup ?? career.origin.lineup;
-      const ownLineup = (club: Club) => originalLineup.every(id => club.players.some(player => player.id === id)) ? [...originalLineup] : autoLineup(club);
+      const homeManager = isModernCareer(career) ? career.humanManagers.find(m => m.clubId === home.id) : undefined;
+      const awayManager = isModernCareer(career) ? career.humanManagers.find(m => m.clubId === away.id) : undefined;
+      const ownHome = isModernCareer(career) ? !!homeManager : home.id === career.origin.managedClubId, ownAway = isModernCareer(career) ? !!awayManager : away.id === career.origin.managedClubId;
+      const selection = (club: Club, manager: typeof homeManager) => {
+        const selected = isModernCareer(career) && manager ? career.managerStates[manager.id].lineup : career.lineup ?? career.origin.lineup;
+        return selected.every(id => club.players.some(p => p.id === id)) ? [...selected] : autoLineup(club);
+      };
       return { fixtureId: fixture.id, state: startDetailedMatch(home, away, {
-        seed: hash(`${career.origin.seed}:${fixture.id}`), initialEnergy: energy, simulationModel: career.simulationModel ?? 'legacy', competitionId: career.origin.competition.id,
-        homeLineup: ownHome ? ownLineup(home) : autoLineup(home), awayLineup: ownAway ? ownLineup(away) : autoLineup(away),
-        homeTactics: ownHome ? career.tactics : DEFAULT_TACTICS, awayTactics: ownAway ? career.tactics : DEFAULT_TACTICS,
+        seed: hash(`${career.origin.seed}:${fixture.id}`), initialEnergy: energy, simulationModel: career.simulationModel ?? 'legacy', competitionId: fixture.competitionId ?? career.origin.competition.id,
+        homeLineup: ownHome ? selection(home, homeManager) : autoLineup(home), awayLineup: ownAway ? selection(away, awayManager) : autoLineup(away),
+        homeTactics: homeManager && isModernCareer(career) ? career.managerStates[homeManager.id].tactics : ownHome ? career.tactics : DEFAULT_TACTICS, awayTactics: awayManager && isModernCareer(career) ? career.managerStates[awayManager.id].tactics : ownAway ? career.tactics : DEFAULT_TACTICS,
         homeAI: !ownHome, awayAI: !ownAway,
       }) };
     }) };
@@ -61,7 +97,10 @@ export function decideRound(round: DetailedRound, decision: RoundDecision): Deta
   if (round.status === 'finished') throw new Error('A rodada já terminou.');
   const match = round.matches.find(match => match.fixtureId === decision.fixtureId);
   if (!match) throw new Error('Partida não encontrada.');
-  const side = match.state.home.id === round.managedClubId ? 'home' : match.state.away.id === round.managedClubId ? 'away' : null;
+  const manager = round.humanManagers?.find(m => m.id === decision.managerId && m.clubId === decision.clubId);
+  if (round.humanManagers && !manager) throw new Error('Treinador não autorizado para este clube.');
+  const clubId = manager?.clubId ?? round.managedClubId;
+  const side = match.state.home.id === clubId ? 'home' : match.state.away.id === clubId ? 'away' : null;
   if (!side) throw new Error('Só é possível controlar o próprio clube.');
   const state = applyMatchDecision(match.state, side, decision.command);
   return { ...round, matches: round.matches.map(item => item === match ? { ...item, state } : item) };
@@ -81,7 +120,7 @@ export function commitRound(career: DetailedCareer, round: DetailedRound): Detai
   if (round.status !== 'finished' || career.round !== round.round || round.careerFingerprint !== simulationFingerprint(career)) throw new Error('Rodada incompleta, carreira alterada ou fechamento repetido.');
   const expected = career.origin.fixtures.filter(fixture => fixture.round === career.round);
   if (expected.length !== round.matches.length || new Set(round.matches.map(match => match.fixtureId)).size !== expected.length) throw new Error('Partidas da rodada inconsistentes.');
-  const next = structuredClone(career);
+  let next = structuredClone(career);
   for (const fixture of expected) {
     const match = round.matches.find(match => match.fixtureId === fixture.id)?.state;
     if (!match || match.status !== 'finished' || match.home.id !== fixture.homeId || match.away.id !== fixture.awayId || match.result.seed !== hash(`${career.origin.seed}:${fixture.id}`) || next.results[fixture.id]) throw new Error('Partida inconsistente ou já registrada.');
@@ -100,7 +139,10 @@ export function commitRound(career: DetailedCareer, round: DetailedRound): Detai
         record.suspendedGames += actions.redCards + Math.floor(record.yellowCycle / 3);
         record.yellowCycle %= 3;
       }
-      if (team.id === career.origin.managedClubId) next.tactics = structuredClone(team.tactics);
+      if (isModernCareer(next)) {
+        const manager = next.humanManagers.find(m => m.clubId === team.id);
+        if (manager) next.managerStates[manager.id].tactics = structuredClone(team.tactics);
+      } else if (team.id === career.origin.managedClubId) next.tactics = structuredClone(team.tactics);
     }
   }
   if (next.simulationModel === 'attributes-1' && next.attributeDevelopment) {
@@ -111,13 +153,14 @@ export function commitRound(career: DetailedCareer, round: DetailedRound): Detai
     for (const club of currentClubs(career)) for (const player of club.players) {
       const played = participation.get(player.id) ?? { minutes: 0, rating: 6 };
       const evolved = developPlayer(player, { seed: hash(`${career.origin.seed}:development:${career.round}:${player.id}`), ...played,
-        focus: club.id === career.origin.managedClubId ? next.attributeDevelopment.focus : 'balanced', phase: 'round', round: career.round });
+        focus: isModernCareer(next) ? (next.humanManagers.find(m => m.clubId === club.id) ? next.managerStates[next.humanManagers.find(m => m.clubId === club.id)!.id].trainingFocus : 'balanced') : club.id === career.origin.managedClubId ? next.attributeDevelopment.focus : 'balanced', phase: 'round', round: career.round });
       next.attributeDevelopment.players[player.id] = { attributes: { ...getPlayerAttributes(evolved.player) }, lastDelta: { ...evolved.development.deltas }, overallDelta: evolved.development.overallDelta };
     }
   }
   // Recuperação entre rodadas não acontece aqui: o fechamento preserva o cansaço real.
   // Descanso é uma decisão explícita de calendário, para não recuperar duas vezes.
   if (next.management) next.management.ratingTotals = ratingTotals(next);
+  if (isModernCareer(next)) next = applyRoundEconomy(next, career.round, currentClubs(career));
   next.round++;
   return next;
 }
@@ -136,7 +179,15 @@ export function prepareNextRound(career: DetailedCareer): DetailedCareer {
   if (career.restedRound === career.round) return career;
   return { ...recoverPlayers(career, 3), restedRound: career.round };
 }
-export function detailedStandings(career: DetailedCareer): Standing[] {
+export function detailedStandings(career: DetailedCareer, competitionId?: string): Standing[] {
+  if (isModernCareer(career)) {
+    const competition = career.competitions.find(c => c.id === (competitionId ?? career.competitions[0].id));
+    if (!competition) throw new Error('Competição não encontrada.');
+    const projected = { ...career, architectureVersion: undefined, origin: { ...career.origin,
+      competition, competitions: undefined, clubs: career.origin.clubs.filter(c => competition.clubIds.includes(c.id)),
+      fixtures: career.origin.fixtures.filter(f => f.competitionId === competition.id) } };
+    return detailedStandings(projected);
+  }
   const table = new Map(standings(career.origin).map(row => [row.clubId, structuredClone(row)]));
   for (const fixture of career.origin.fixtures) {
     const result = career.results[fixture.id]; if (!result) continue;

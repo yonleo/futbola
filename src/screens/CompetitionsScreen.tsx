@@ -28,13 +28,13 @@ const decimal = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maxim
 // A projection and its original fixtures describe the same matches, not extra goals.
 // Only completed, persisted results participate; no live snapshot or career counters.
 function competitionLeaders(view: CompetitionView, detailed?: DetailedCareer | null): Leader[] {
-  const sameCompetition = detailed?.origin.competition.id === view.competition.id ? detailed : null;
+  const sameCompetition = detailed && (detailed.competitions?.some(item => item.id === view.competition.id) || detailed.origin.competition.id === view.competition.id) ? detailed : null;
   const players = new Map([
     ...(sameCompetition?.origin.clubs ?? []).flatMap(club => club.players),
     ...view.clubs.flatMap(club => club.players),
   ].map(player => [player.id, player]));
   const fixtures = new Map([
-    ...(sameCompetition?.origin.fixtures ?? []), ...view.fixtures,
+    ...(sameCompetition?.origin.fixtures.filter(fixture => !fixture.competitionId || fixture.competitionId === view.competition.id) ?? []), ...view.fixtures,
   ].map(fixture => [fixture.id, fixture]));
   const leaders = new Map<string, Leader>();
   function playerRow(playerId: string, teamId?: string): Leader {
@@ -78,10 +78,13 @@ export default function CompetitionsScreen({ career, round, setRound, detailed, 
   const [clubSelection, setClubSelection] = useState<{ competitionId: string; clubId: string } | null>(null);
   const clubTrigger = useRef<HTMLButtonElement | null>(null);
   // The selector contains loaded IDs only. An absent/empty list uses the actual career.
-  const loaded = [...new Map((competitions?.length ? competitions : [career]).map(item => [item.competition.id, item])).values()];
+  const careerCompetitions: CompetitionView[] = detailed?.competitions?.map(competition => ({ competition,
+    clubs: career.clubs.filter(club => competition.clubIds.includes(club.id)),
+    fixtures: career.fixtures.filter(fixture => fixture.competitionId === competition.id) })) ?? [career];
+  const loaded = [...new Map((competitions?.length ? competitions : careerCompetitions).map(item => [item.competition.id, item])).values()];
   const competition = loaded.find(item => item.competition.id === competitionId) ?? loaded[0];
   const selectedCareer: Career = { ...career, ...competition };
-  const sameDetailed = detailed?.origin.competition.id === competition.competition.id ? detailed : null;
+  const sameDetailed = detailed && (detailed.competitions?.some(item => item.id === competition.competition.id) || detailed.origin.competition.id === competition.competition.id) ? detailed : null;
   const clubs = new Map(competition.clubs.map(club => [club.id, club]));
   // Capture sporting rank before RetroTable applies any presentation-only sort.
   const rows: RankedStanding[] = standings(selectedCareer).map((row, index) => ({ ...row, rank: index + 1 }));

@@ -1,9 +1,9 @@
 import { test, expect, type Page } from '@playwright/test';
+import { loadLegacyCareer } from './legacyCareer';
 async function start(page: Page) {
-  await page.goto('/'); await page.locator('input[name=club]').first().check();
-  await page.getByRole('button', { name: 'Iniciar carreira', exact: true }).click();
+  await page.goto('/'); await loadLegacyCareer(page);
   page.once('dialog', dialog => dialog.accept()); await page.getByRole('button', { name: 'Ativar motor detalhado' }).click();
-  await page.getByRole('button', { name: 'Acompanhar ao vivo' }).click();
+  await page.getByRole('button', { name: 'Jogar rodada' }).click();
   await page.getByRole('button', { name: 'Pausar', exact: true }).click();
 }
 async function save(page: Page) {
@@ -17,7 +17,27 @@ test('central ao vivo: placar, velocidades, tabela projetada, decisão pausada e
   await expect(page.getByRole('region', {name:'Placar da partida'})).toBeVisible();
   await expect(page.getByRole('progressbar', {name:'Tempo da partida'})).toBeVisible();
   await expect(page.locator('.match-pitch-field button')).toHaveCount(22);
-  await page.getByLabel('Velocidade da simulação').selectOption('4');
+  const speed = page.getByLabel('Velocidade da simulação');
+  expect(await speed.locator('option').evaluateAll(options => options.map(option => ({ value: (option as HTMLOptionElement).value, label: option.textContent })))).toEqual([
+    { value: '1', label: '1x' }, { value: '2', label: '2x' },
+    { value: '4', label: '4x' }, { value: '8', label: '8x' },
+  ]);
+  await expect(page.getByText('Turbo', { exact: true })).toHaveCount(0);
+  const frozenTime = new Date('2026-12-16T12:00:00Z');
+  await page.clock.install({ time: frozenTime });
+  await page.clock.pauseAt(new Date(frozenTime.getTime() + 1000));
+  for (const [value, interval] of [['1', 1000], ['2', 500], ['4', 250], ['8', 125]] as const) {
+    await speed.selectOption(value);
+    const minute = Number((await page.locator('.mini-score .clock').innerText()).replace('′', ''));
+    await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Pausar', exact: true })).toBeVisible();
+    await page.clock.runFor(interval - 1);
+    await expect(page.locator('.mini-score .clock')).toHaveText(`${String(minute).padStart(2, '0')}′`);
+    await page.clock.runFor(1);
+    await expect(page.locator('.mini-score .clock')).toHaveText(`${String(minute + 1).padStart(2, '0')}′`);
+    await page.getByRole('button', { name: 'Pausar', exact: true }).click();
+  }
+  await speed.selectOption('4');
   const clock = await page.locator('.mini-score .clock').innerText();
   await page.getByRole('button', {name:'Jogos da Rodada & Tabela ao Vivo',exact:true}).click();
   await expect(page.locator('.round-scoreboard button')).toHaveCount(10);
@@ -31,9 +51,15 @@ test('central ao vivo: placar, velocidades, tabela projetada, decisão pausada e
   await page.getByRole('button',{name:'Avançar minuto',exact:true}).click();
   page.once('dialog', dialog => dialog.dismiss()); await page.getByRole('button',{name:'Simular Restante',exact:true}).click();
   await expect(page.locator('.mini-score')).toBeVisible();
-  await page.getByLabel('Velocidade da simulação').selectOption('turbo');
+  await speed.selectOption('8');
   await page.getByRole('button',{name:'Continuar',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'Resumo da rodada',exact:true})).toBeVisible({timeout:30000});
+  await expect(page.getByRole('button', { name: 'Pausar', exact: true })).toBeVisible();
+  // Every match ends before 110 minutes; drive genuine interval ticks at 8x.
+  for (let minute = 0; minute < 110; minute++) {
+    if (await page.getByRole('heading', { name: 'Resumo da rodada', exact: true }).isVisible()) break;
+    await page.clock.runFor(125);
+  }
+  await expect(page.getByRole('heading',{name:'Resumo da rodada',exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Voltar ao Clube',exact:true})).toBeVisible();
   expect((await save(page)).round).toBe(2);
   await page.getByRole('button',{name:'Voltar ao Clube',exact:true}).click();

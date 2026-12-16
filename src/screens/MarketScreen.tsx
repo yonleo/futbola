@@ -3,7 +3,7 @@ import IndividualAttributes from '../components/detailed/IndividualAttributes';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Career, Club, DetailedCareer, Player, Position } from '../domain/types';
 import { POSITIONS } from '../domain/types';
-import { marketPlayers, transferPreview } from '../domain/management';
+import { marketPlayers, transferPreview, clubFinance } from '../domain/management';
 import type { TransferPreview } from '../domain/management';
 import { ClubName } from '../components/ClubName';
 import RetroPanel from '../components/layout/RetroPanel';
@@ -75,7 +75,14 @@ export default function MarketScreen({ career, detailed, active = false, onActiv
   const sheetHeading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const managed = Boolean(detailed?.management);
-  const managedClubId = detailed?.origin.managedClubId ?? career.managedClubId;
+  const managedClubId = career.managedClubId;
+  const manager = detailed?.humanManagers?.find(item => item.clubId === managedClubId);
+  const actor = manager ? { managerId: manager.id, clubId: manager.clubId } : undefined;
+  const finance = managed && detailed ? clubFinance(detailed, managedClubId) : null;
+  const economy = detailed?.management?.economy;
+  const ledger = economy?.ledger.filter(entry => entry.clubId === managedClubId) ?? [];
+  const dynamicClub = economy?.clubs[managedClubId];
+  const entryLabel = { transfer: 'Transferência', ticket: 'Bilheteria', wages: 'Folha salarial', prize: 'Premiação', reputation: 'Reputação', capacity: 'Capacidade do estádio' } as const;
   const allPlayers: MarketRow[] = managed && detailed ? marketPlayers(detailed) : career.clubs.flatMap(club =>
     club.players.map(player => ({ club, player, value: null, salary: null,
       status: player.sourceStarter ? 'Titular' as const : 'Reserva' as const, watched: false })));
@@ -95,7 +102,7 @@ export default function MarketScreen({ career, detailed, active = false, onActiv
   });
   const clubs = [...career.clubs].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   const selected = allPlayers.find(row => row.player.id === selectedId);
-  const preview = managed && detailed && selected ? transferPreview(detailed, selected.player.id) : null;
+  const preview = managed && detailed && selected ? transferPreview(detailed, selected.player.id, actor) : null;
   const ownPlayer = selected?.club.id === managedClubId;
   const blocked = preview ? transferBlock(preview, ownPlayer, active, Number(offer)) : null;
 
@@ -106,7 +113,7 @@ export default function MarketScreen({ career, detailed, active = false, onActiv
   function openPlayer(row: MarketRow, button: HTMLButtonElement) {
     opener.current = button;
     setSelectedId(row.player.id);
-    setOffer(managed && detailed ? String(transferPreview(detailed, row.player.id).askingPrice) : '');
+    setOffer(managed && detailed ? String(transferPreview(detailed, row.player.id, actor).askingPrice) : '');
     setError(null);
   }
 
@@ -127,7 +134,7 @@ export default function MarketScreen({ career, detailed, active = false, onActiv
     setError(null);
     if (!detailed || !managed || !selected) return;
     const amount = Number(offer);
-    const currentPreview = transferPreview(detailed, selected.player.id);
+    const currentPreview = transferPreview(detailed, selected.player.id, actor);
     const reason = transferBlock(currentPreview, selected.club.id === managedClubId, active, amount);
     if (reason) { setError(reason); return; }
     if (!window.confirm(`Finalizar a contratação de ${selected.player.name} por ${money.format(amount)}?\nSalário simulado: ${money.format(currentPreview.salary)}.\nA operação altera o elenco e as finanças da carreira.`)) return;
@@ -141,6 +148,26 @@ export default function MarketScreen({ career, detailed, active = false, onActiv
       {!managed && <button type="button" onClick={onActivate}>Ativar gestão</button>}
     </div>
     {!managed && <p className="market-help">Modo consulta: valores e salários indisponíveis. Titular e reserva seguem a indicação da fonte. Ative a gestão para observar e negociar.</p>}
+    {finance && <section aria-labelledby="finance-heading" className="management-finances">
+      <h3 id="finance-heading">Gestão e extrato financeiro</h3>
+      <dl className="club-facts"><div><dt>Saldo disponível</dt><dd>{money.format(finance.cash)}</dd></div>
+        <div><dt>Folha mensal de referência</dt><dd>{money.format(finance.wageBill)}</dd></div>
+        {dynamicClub && <><div><dt>Reputação dinâmica</dt><dd>{number.format(dynamicClub.reputation)} / 10</dd></div>
+          <div><dt>Capacidade atual do estádio</dt><dd>{number.format(dynamicClub.stadiumCapacity)}</dd></div></>}
+      </dl>
+      {economy ? <>
+        <p className="table-help">Receitas e despesas são registradas no fechamento da rodada. Variações de reputação/capacidade não movimentam caixa. Valores de simulação, não dados financeiros reais.</p>
+        <RetroTable caption="Extrato auditável do clube; entradas positivas e saídas negativas em reais" rows={ledger} rowKey={entry => entry.id}
+          className="finance-ledger" columns={[
+            { key: 'round', label: 'Rodada', numeric: true, value: entry => entry.round },
+            { key: 'type', label: 'Lançamento', value: entry => entryLabel[entry.type] },
+            { key: 'competition', label: 'Competição', value: entry => detailed?.competitions?.find(item => item.id === entry.competitionId)?.name ?? '—' },
+            { key: 'amount', label: 'Receita / despesa', numeric: true, value: entry => entry.amount, render: entry => money.format(entry.amount) },
+            { key: 'change', label: 'Alteração de estado', value: entry => entry.previous === undefined ? '—' : `${number.format(entry.previous)} → ${number.format(entry.next!)}` },
+          ]} />
+        {!ledger.length && <p>Ainda não há lançamentos. O saldo inicial vem do patrimônio-base do elenco.</p>}
+      </> : <p className="table-help">Carreira anterior: economia histórica de transferências preservada, sem cobranças retroativas por rodada.</p>}
+    </section>}
     <div className="market-quick-filters">
       <div className="market-field market-search-field"><label htmlFor="market-search">Pesquisar jogador</label>
         <input id="market-search" type="search" value={search} onChange={event => setSearch(event.target.value)} autoComplete="off" placeholder="Pesquisar jogador" />

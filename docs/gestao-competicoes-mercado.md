@@ -1,5 +1,15 @@
 # Gestão, competições e mercado — save v3
 
+## Atualização multi-club-1 / round-ledger-1 — 16/12/2026
+
+Novas carreiras React têm gestão v3/atributos ativos por padrão, listas de competições e treinadores e estado econômico auditável. O código antigo descrito abaixo continua como compatibilidade dos saves anteriores, não é o fluxo padrão novo.
+
+`management.economy` guarda `initialClubs`, `clubs` e `ledger`. Cada clube tem reputação 0..10 e stadiumCapacity 0..300000 próprios. A bilheteria lê a capacidade dinâmica antes da rodada, cobra R$30 por ingresso e usa ocupação limitada a100%: 0,35 + 0,035×reputação + 0,20×média(aproveitamento de pontos, posição relativa na tabela). Sem jogos anteriores, os dois índices são0,5. Folha por rodada é salário mensal-base do elenco atual×12/número de rodadas da competição; inclui folgas enquanto a competição está ativa. Ao concluir a última rodada, prêmio por clube é (número de clubes−posição0based)×R$100000×(1+reputação dinâmica)/tier. Após cada jogo, vitória/derrota alteram reputação ±0,01, empate mantém, limites0..10. Todos coeficientes são provisórios, não valores reais.
+
+Transferências e lançamentos de rodada são reexecutados em ordem temporal no load, não sobre caixa/elenco finais. IDs determinísticos, montantes seguros, duplicatas e estado dinâmico divergente são rejeitados. Saldo pode ficar negativo por obrigações posteriores: isso não invalida uma compra que tinha caixa na data correta. Reputação/capacidade têm lançamentos de estado sem movimentação monetária. Setter técnico auditado de capacidade não implementa obras, custos ou expansão de estádio na UI.
+
+Competições são ligas de pontos corridos disjuntas; sobrepor um clube em várias competições simultâneas é recusado. Até quatro treinadores são suportados pelo domínio com comandos explícitos de managerId/clubId, mas a interface permanece solo e LAN não foi implementada. Compras entre clubes humanos exigiriam negociação bilateral e são recusadas. Saves anteriores v1/v2/v3 não recebem ledger ou cobranças retroativas. Consulte ../GAME_ARCHITECTURE.md para contratos atuais e PROGRESSO.md para execução dos testes.
+
 ## Dados e competição
 
 CompetitionsScreen recebe opcionalmente CompetitionView[] (competition, clubs, fixtures). O seletor usa somente IDs carregados; sem a lista, projeta a competição da carreira. A base atual contém uma única Liga de teste de 20 clubes, não a Série A oficial. Não foram inventadas divisões. A classificação inclui posição esportiva, P/J/V/E/D/GP/GC/SG e últimos cinco jogos. Ordenar a apresentação não modifica posição nem faixas. Líder/G4/Z4 são referências ilustrativas; regulamento, acesso e rebaixamento não são simulados.

@@ -1,23 +1,29 @@
 import { useEffect, useReducer, useRef, useState, type ChangeEvent } from 'react';
-import { advanceRound, createCareer, validateLineup } from '../domain/game';
+import { advanceRound, validateLineup } from '../domain/game';
+import { isModernCareer } from '../domain/architecture';
 import { startRoundSession, advanceRoundMinute, finishRoundSession, commitRoundSession, type RoundSession } from '../domain/round';
 import { decodeCareerSave, encodeCareerSave } from '../domain/save';
 import { upgradeManagement, toggleWatchlist, finalizeTransfer } from '../domain/management';
-import { activateIndividualAttributes, setTrainingFocus, migrateCareer, prepareNextRound, startRound, pauseRound, resumeRound, stepMinute, finishRound, commitRound, decideRound } from '../domain/roundSimulator';
+import { createModernCareer, setManagerLineup, setManagerTactics, setManagerTrainingFocus, activateIndividualAttributes, setTrainingFocus, migrateCareer, prepareNextRound, startRound, pauseRound, resumeRound, stepMinute, finishRound, commitRound, decideRound } from '../domain/roundSimulator';
 import { careerView } from '../domain/careerView';
 import type { DetailedCareer, DetailedRound, MatchCommand } from '../domain/detailedTypes';
 import type { TrainingFocus } from '../domain/development';
 import type { Tactics } from '../domain/tactics';
-import type { Career, Dataset } from '../domain/types';
+import type { Career, Dataset, ModernDataset } from '../domain/types';
 import type { View } from '../components/layout/NavBar';
 
-interface State { career: Career | null; detailed: DetailedCareer | null; session: RoundSession | null; detailedSession: DetailedRound | null; lastRound: DetailedRound | null; speed: '1' | '2' | '4' | 'turbo'; paused: boolean; dirty: boolean; busy: boolean; status: string; error: string }
+interface State { career: Career | null; detailed: DetailedCareer | null; session: RoundSession | null; detailedSession: DetailedRound | null; lastRound: DetailedRound | null; speed: '1' | '2' | '4' | '8'; paused: boolean; dirty: boolean; busy: boolean; status: string; error: string }
 type Action = { type: 'replace'; career: Career | DetailedCareer; imported: boolean } | { type: 'change'; career: Career } |
   { type: 'attributes' } | { type: 'training'; focus: TrainingFocus } | { type: 'watch'; id: string } | { type: 'transfer'; id: string; amount: number } | { type: 'management' } | { type: 'speed'; speed: State['speed'] } | { type: 'tactics'; tactics: Tactics } | { type: 'decision'; command: MatchCommand } |
   { type: 'new' | 'migrate' | 'quick' | 'startLive' | 'tick' | 'step' | 'pause' | 'resume' | 'finish' | 'saved' } |
   { type: 'busy'; value: boolean } | { type: 'error'; error: unknown };
 const initial: State = { career: null, detailed: null, session: null, detailedSession: null, lastRound: null, speed: '1', paused: true, dirty: false, busy: false, status: '', error: '' };
 const active = (state: State) => !!(state.session || state.detailedSession);
+// The current UI is solo; the domain validates this explicit actor for every modern command.
+const actorFor = (career: DetailedCareer) => {
+  const manager = career.humanManagers?.[0];
+  return manager ? { managerId: manager.id, clubId: manager.clubId } : undefined;
+};
 function completed(state: State, source: Career | DetailedCareer, lastRound: DetailedRound | null = null): State {
   const detailed = source.schemaVersion !== 1 ? prepareNextRound(source) : null;
   const career = detailed ? careerView(detailed) : source as Career;
@@ -43,7 +49,9 @@ function reducer(state: State, action: Action): State {
       }
       case 'change': {
         if (active(state) || state.busy) return state;
-        const detailed = state.detailed ? { ...state.detailed, lineup: [...action.career.lineup] } : null;
+        const detailed = state.detailed ? isModernCareer(state.detailed)
+          ? setManagerLineup(state.detailed, actorFor(state.detailed)!, action.career.lineup)
+          : { ...state.detailed, lineup: [...action.career.lineup] } : null;
         return { ...state, detailed, career: detailed ? careerView(detailed) : action.career, dirty: true, error: '', status: '' };
       }
       case 'management': {
@@ -58,7 +66,9 @@ function reducer(state: State, action: Action): State {
       }
       case 'training': {
         if (!state.detailed || active(state) || state.busy) return state;
-        const detailed = setTrainingFocus(state.detailed, action.focus);
+        const detailed = isModernCareer(state.detailed)
+          ? setManagerTrainingFocus(state.detailed, actorFor(state.detailed)!, action.focus)
+          : setTrainingFocus(state.detailed, action.focus);
         return { ...state, detailed, dirty: true, error: '', status: 'Foco de treino atualizado para a próxima rodada.' };
       }
       case 'watch': {
@@ -68,20 +78,22 @@ function reducer(state: State, action: Action): State {
       }
       case 'transfer': {
         if (!state.detailed || state.busy) return state;
-        const detailed = finalizeTransfer(state.detailed, action.id, action.amount, active(state));
+        const detailed = finalizeTransfer(state.detailed, action.id, action.amount, active(state), actorFor(state.detailed));
         return { ...state, detailed, career: careerView(detailed), dirty: true, error: '', status: 'Transferência concluída. Jogador disponível no elenco.' };
       }
       case 'speed': return { ...state, speed: action.speed };
       case 'tactics': {
         if (!state.detailed || active(state) || state.busy) return state;
-        const detailed = { ...state.detailed, tactics: action.tactics };
+        const detailed = isModernCareer(state.detailed)
+          ? setManagerTactics(state.detailed, actorFor(state.detailed)!, action.tactics)
+          : { ...state.detailed, tactics: action.tactics };
         return { ...state, detailed, career: careerView(detailed), dirty: true, error: '', status: '' };
       }
       case 'decision': {
         if (!state.detailedSession || !state.career) return state;
         const match = state.detailedSession.matches.find(item => [item.state.home.id, item.state.away.id].includes(state.career!.managedClubId));
         if (!match) return state;
-        return { ...state, paused: true, detailedSession: pauseRound(decideRound(state.detailedSession, { fixtureId: match.fixtureId, command: action.command })), dirty: true, error: '', status: 'Decisão aplicada à partida. Rodada pausada para revisar.' };
+        return { ...state, paused: true, detailedSession: pauseRound(decideRound(state.detailedSession, { fixtureId: match.fixtureId, command: action.command, ...actorFor(state.detailed!) })), dirty: true, error: '', status: 'Decisão aplicada à partida. Rodada pausada para revisar.' };
       }
       case 'busy': return { ...state, busy: action.value };
       case 'error': throw action.error;
@@ -124,7 +136,7 @@ function reducer(state: State, action: Action): State {
     return { ...state, paused: true, detailedSession: state.detailedSession ? pauseRound(state.detailedSession) : null, error: reason instanceof Error ? reason.message : 'Não foi possível concluir. Tente novamente.', status: '' };
   }
 }
-export function useCareerController(dataset: Dataset) {
+export function useCareerController(dataset: Dataset | ModernDataset) {
   const [state, dispatch] = useReducer(reducer, initial);
   const [view, setView] = useState<View>('squad');
   const [gamesRound, setGamesRound] = useState(1);
@@ -140,7 +152,7 @@ export function useCareerController(dataset: Dataset) {
   }, [state.dirty, isActive]);
   useEffect(() => {
     if (!isActive || state.paused) return;
-    const timer = window.setInterval(() => dispatch({ type: 'tick' }), state.speed === 'turbo' ? 16 : 650 / Number(state.speed));
+    const timer = window.setInterval(() => dispatch({ type: 'tick' }), 1000 / Number(state.speed));
     return () => window.clearInterval(timer);
   }, [isActive, state.paused, state.speed]);
   useEffect(() => { if (state.career) setGamesRound(Math.max(1, state.career.round - 1)); }, [state.career?.round]);
@@ -149,7 +161,7 @@ export function useCareerController(dataset: Dataset) {
   function start(id: string) {
     if (isActive || state.busy) return;
     try {
-      const career = createCareer(dataset, id, crypto.getRandomValues(new Uint32Array(1))[0]);
+      const career = createModernCareer(dataset, id, crypto.getRandomValues(new Uint32Array(1))[0], 'Treinador solo');
       dispatch({ type: 'replace', career, imported: false }); setView('squad'); setGamesRound(1); focusHeading();
     } catch (reason) { fail(reason); }
   }
@@ -192,7 +204,12 @@ export function useCareerController(dataset: Dataset) {
   }
   const club = state.career?.clubs.find(club => club.id === state.career?.managedClubId);
   const suspensionError = state.detailed && state.career?.lineup.some(id => state.detailed!.players[id].suspendedGames > 0) ? 'Há jogador suspenso entre os titulares. Troque-o ou use Autoescalar.' : null;
-  return { ...state, active: isActive, view, setView, gamesRound, setGamesRound, headingRef, fileInput, club,
+  const manager = state.detailed?.humanManagers?.[0];
+  const managerState = state.detailed && isModernCareer(state.detailed) && manager ? state.detailed.managerStates[manager.id] : null;
+  // Read-only adapter for old pregame controls, never passed to save/commit.
+  const displayDetailed = managerState && state.detailed ? { ...state.detailed, tactics: managerState.tactics, lineup: managerState.lineup,
+    attributeDevelopment: state.detailed.attributeDevelopment ? { ...state.detailed.attributeDevelopment, focus: managerState.trainingFocus } : undefined } : state.detailed;
+  return { ...state, displayDetailed, active: isActive, view, setView, gamesRound, setGamesRound, headingRef, fileInput, club,
     lineupError: state.career && club ? validateLineup(club, state.career.lineup) || suspensionError : null,
     start, migrate, newCareer, save, load,
     activateAttributes: () => { if (state.detailed && state.detailed.simulationModel !== 'attributes-1' && !isActive && !state.busy && window.confirm('Ativar atributos individuais (attributes-1)? As próximas partidas terão energia e evolução por jogador. O histórico e a origem serão preservados, sem retorno automático ao modelo anterior. Exporte um backup antes, se desejar.')) dispatch({ type: 'attributes' }); },

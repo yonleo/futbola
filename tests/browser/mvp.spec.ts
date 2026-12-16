@@ -1,16 +1,17 @@
 import { test, expect, type Page } from '@playwright/test';
+import { loadLegacyCareer } from './legacyCareer';
 import type { Career } from '../../src/domain/types';
+import type { DetailedCareer } from '../../src/domain/detailedTypes';
 import { createSchedule } from '../../src/domain/game';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 
 async function start(page: Page) {
   await page.goto('/');
-  await page.locator('input[name="club"]').first().check();
-  await page.getByRole('button', { name: 'Iniciar carreira', exact: true }).click();
+  await loadLegacyCareer(page);
   await expect(page.getByRole('heading', { name: 'Escalação 4-3-3' })).toBeVisible();
 }
-async function exportCareer(page: Page): Promise<Career> {
+async function exportCareer<T = Career>(page: Page): Promise<T> {
   const pending = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Salvar', exact: true }).click();
   const download = await pending;
@@ -29,7 +30,7 @@ async function importCareer(page: Page, career: Career | object) {
   await expect(page.locator('main')).toHaveAttribute('aria-busy', 'false');
 }
 async function play(page: Page, nextRound: number) {
-  await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
+  await page.getByRole('button', { name: 'Simular rodada rapidamente', exact: true }).click();
   if (nextRound <= 38) await expect(page.locator('.brand')).toContainText(`Rodada ${nextRound} de 38`);
   else await expect(page.getByRole('heading', { name: /^Campeão:/ })).toBeVisible();
 }
@@ -39,6 +40,7 @@ test('React: pesquisa, escalação, download/upload determinístico e 38 rodadas
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Escolha seu clube', exact: true })).toBeVisible();
   await expect(page.locator('input[name="club"]')).toHaveCount(20);
   await expect(page.getByRole('button', { name: 'Iniciar carreira' })).toBeDisabled();
   await page.getByLabel('Pesquisar clube').fill('clube inexistente');
@@ -50,6 +52,14 @@ test('React: pesquisa, escalação, download/upload determinístico e 38 rodadas
   await page.locator('input[name="club"]').check();
   await page.getByRole('button', { name: 'Iniciar carreira' }).click();
   await expect(page.locator('.career-heading')).toContainText(clubName);
+  const modern = await exportCareer<DetailedCareer>(page);
+  expect(modern.engineVersion).toBe('detailed-1');
+  expect(modern.simulationModel).toBe('attributes-1');
+  expect(modern.schemaVersion).toBe(3);
+  expect(modern.origin.clubs.find(club => club.id === modern.origin.managedClubId)?.name).toBe(clubName);
+  expect(modern.management).toBeDefined();
+  expect(modern.attributeDevelopment).toBeDefined();
+  await loadLegacyCareer(page, { clubName, replaceCurrent: true });
   const lineup = await page.locator('.lineup-row select').evaluateAll(elements => elements.map(el => (el as HTMLSelectElement).value));
   expect(new Set(lineup).size).toBe(11);
   expect(await page.locator('#slot-0 optgroup').count()).toBe(1);
@@ -149,6 +159,8 @@ test('React e HTML: saves compatíveis e clube de folga pode continuar', async (
   await importCareer(page, small);
   await expect(page.getByText('Seu clube folga na rodada 1.')).toBeVisible();
   await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Salvar', exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: 'Finalizar rodada', exact: true }).click();
   await expect(page.locator('.brand')).toContainText('Rodada 2 de 6');
   const afterBye = await exportCareer(page);
   expect(afterBye.round).toBe(2);
@@ -176,6 +188,7 @@ test('React e HTML: saves compatíveis e clube de folga pode continuar', async (
 test('React: teclado e largura estreita sem overflow da página', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Escolha seu clube', exact: true })).toBeVisible();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'Ir para o conteúdo' })).toBeFocused();
   await page.getByLabel('Pesquisar clube').focus();
@@ -185,6 +198,9 @@ test('React: teclado e largura estreita sem overflow da página', async ({ page 
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Iniciar carreira' })).toBeFocused();
   await page.keyboard.press('Enter');
+  await expect(page.locator('.career-heading h1')).toBeFocused();
+  await expect(page.locator('#training-focus')).toBeVisible();
+  await loadLegacyCareer(page, { clubName: 'São Paulo', replaceCurrent: true });
   await expect(page.locator('.career-heading h1')).toBeFocused();
   await page.locator('#mentality').focus();
   await page.keyboard.press('ArrowDown');

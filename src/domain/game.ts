@@ -117,7 +117,12 @@ export function advanceRound(career: Career): Career {
   next.round++;
   return next;
 }
-export function standings(career: Career): Standing[] {
+export function standings(career: Career, competitionId?: string): Standing[] {
+  if (career.competitions?.length) {
+    const competition = career.competitions.find(c => c.id === (competitionId ?? career.competition.id));
+    if (!competition) throw new Error('Competição não encontrada.');
+    return standings({ ...career, competitions: undefined, clubs: career.clubs.filter(c=>competition.clubIds.includes(c.id)), fixtures: career.fixtures.filter(f=>f.competitionId===competition.id) });
+  }
   const map = new Map(career.clubs.map(c => [c.id, { clubId: c.id, name: c.name, played: 0, wins: 0, draws: 0, losses: 0, goalsFor: 0, goalsAgainst: 0, points: 0, form: [] } as Standing]));
   for (const f of career.fixtures) {
     if (!f.result) continue;

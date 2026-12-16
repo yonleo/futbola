@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { loadLegacyCareer } from './legacyCareer';
 async function download(page: Page) {
   const pending = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Salvar', exact: true }).click();
@@ -8,8 +9,7 @@ async function download(page: Page) {
 }
 async function start(page: Page) {
   await page.goto('/');
-  await page.locator('input[name=club]').first().check();
-  await page.getByRole('button', { name: 'Iniciar carreira', exact: true }).click();
+  await loadLegacyCareer(page);
 }
 async function load(page: Page, source: unknown) {
   page.once('dialog', dialog => dialog.accept());
@@ -33,7 +33,7 @@ test('detailed: migração explícita, decisões, cinco trocas, pausa entre abas
   await page.locator('#pregame-formation').selectOption('4-4-2');
   const initial = await download(page);
   expect(initial.schemaVersion).toBe(2); expect(initial.origin).toEqual(classic);
-  await page.getByRole('button', { name: 'Acompanhar ao vivo', exact: true }).click();
+  await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
   await page.getByRole('button', { name: 'Pausar', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Salvar', exact: true })).toBeDisabled();
   const decisions = page.locator('.live-decisions');
@@ -86,7 +86,7 @@ test('detailed: migração explícita, decisões, cinco trocas, pausa entre abas
 });
 test('detailed: 101 mudanças táticas no mesmo minuto preservam download e retomada', async ({ page }) => {
   await start(page); await migrate(page);
-  await page.getByRole('button', { name: 'Acompanhar ao vivo', exact: true }).click();
+  await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
   await page.getByRole('button', { name: 'Pausar', exact: true }).click();
   await page.getByRole('button', { name: 'Avançar minuto', exact: true }).click();
   const clock = await page.locator('.mini-score .clock').innerText();
@@ -107,10 +107,13 @@ test('detailed: 101 mudanças táticas no mesmo minuto preservam download e reto
 
 test('detailed: rodada rápida e ao vivo sem decisões geram o mesmo save e arquivo inválido preserva carreira', async ({ page }) => {
   await start(page); await migrate(page); const initial = await download(page);
-  await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
+  expect(initial.engineVersion).toBe('detailed-1');
+  expect(initial.simulationModel).toBe('events-1');
+  expect(initial.schemaVersion).toBe(2);
+  await page.getByRole('button', { name: 'Simular rodada rapidamente', exact: true }).click();
   const quick = await download(page);
   await load(page, initial);
-  await page.getByRole('button', { name: 'Acompanhar ao vivo', exact: true }).click();
+  await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Simular Restante', exact: true }).click();
   expect(await download(page)).toEqual(quick);

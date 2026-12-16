@@ -1,4 +1,11 @@
 /* Mercado: gabinete prata, cabeçalhos marinho e dados em Tahoma. */
+.management-finances { margin: 12px 0; padding: 10px; border: 1px solid #8d9a9e; min-width: 0; }
+.management-finances .club-facts { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 8px 0; }
+.management-finances .club-facts > div { min-width: 140px; }
+.management-finances dt { font-size: 11px; }
+.management-finances dd { margin: 3px 0; font-weight: bold; font-variant-numeric: tabular-nums; }
+.management-finances .table-scroll { max-height: 260px; }
+.management-finances .finance-ledger { min-width: 680px; }
 .market-screen {
   --market-silver: #c8cdd0;
   --market-paper: #edf0ed;

@@ -1,10 +1,13 @@
+import { isModernCareer, requireManager, type ManagerActor } from './architecture';
+import { appendLedger, ledgerCash, safeMoney, type Economy } from './economy';
 import { autoLineup } from './game';
 import { playerOverall } from './attributes';
 import type { Club, Player } from './types';
 import type { DetailedCareer } from './detailedTypes';
 
-export interface Transfer { round: number; playerId: string; from: string; to: string; amount: number }
+export interface Transfer { id?: string; managerId?: string; round: number; playerId: string; from: string; to: string; amount: number }
 export interface Management {
+  economy?: Economy;
   startedRound: number;
   watchlist: string[];
   transfers: Transfer[];
@@ -28,6 +31,10 @@ function baseClubs(career: DetailedCareer, round = career.round): Club[] {
     if (index < 0 || !to) throw new Error('Histórico de transferências inconsistente.');
     const [player] = from.players.splice(index, 1);
     to.players.push({ ...player, clubId: to.id });
+  }
+  if (isModernCareer(career)) for (const club of clubs) {
+    const state = career.management.economy.clubs[club.id];
+    club.reputation = state.reputation; club.capacity = state.stadiumCapacity;
   }
   return clubs;
 }
@@ -73,15 +80,16 @@ export function clubFinance(career: DetailedCareer, clubId: string) {
   const original = career.origin.clubs.find(club => club.id === clubId)!;
   const initialPayroll = original.players.reduce((sum, player) => sum + playerSalary(player), 0);
   const initialCash = original.players.reduce((sum, player) => sum + playerValue(player), 0) * .2;
-  const cash = Math.round(initialCash) + (career.management?.transfers ?? []).reduce((sum, t) => sum + (t.to === clubId ? -t.amount : t.from === clubId ? t.amount : 0), 0);
+  const cash = isModernCareer(career) ? ledgerCash(career, clubId) : Math.round(initialCash) + (career.management?.transfers ?? []).reduce((sum, t) => sum + (t.to === clubId ? -t.amount : t.from === clubId ? t.amount : 0), 0);
   const wageBill = baseClubs(career).find(club => club.id === clubId)!.players.reduce((sum, player) => sum + playerSalary(player), 0);
   return { cash, wageBill, wageLimit: Math.round(initialPayroll * 1.3) };
 }
-export function transferPreview(career: DetailedCareer, playerId: string): TransferPreview {
+export function transferPreview(career: DetailedCareer, playerId: string, actor?: ManagerActor): TransferPreview {
+  const manager = requireManager(career, actor);
   career = financialCareer(career);
   const entry = marketPlayers(career).find(row => row.player.id === playerId);
   if (!entry) throw new Error('Jogador não encontrado.');
-  const { player, club } = entry, ownId = career.origin.managedClubId;
+  const { player, club } = entry, ownId = manager.clubId;
   const own = currentClubs(career).find(club => club.id === ownId)!;
   const finance = clubFinance(career, ownId);
   const ownStrength = own.players.reduce((sum, p) => sum + p.overall, 0) / own.players.length;
@@ -89,7 +97,8 @@ export function transferPreview(career: DetailedCareer, playerId: string): Trans
   let clubInterest = club.id !== ownId;
   try { autoLineup({ ...club, players: club.players.filter(p => p.id !== playerId) }); } catch { clubInterest = false; }
   const askingPrice = Math.round(entry.value * (entry.status === 'Titular' ? 1.25 : 1.05));
-  const reason = club.id === ownId ? 'O jogador já pertence ao seu clube.' : !playerInterest ? 'O jogador não tem interesse no projeto atual.' : !clubInterest ? 'O clube não pode liberar este jogador sem comprometer o elenco.' : finance.cash < askingPrice ? 'Caixa insuficiente.' : finance.wageBill + entry.salary > finance.wageLimit ? 'Limite de folha excedido.' : null;
+  const humanSeller = isModernCareer(career) && career.humanManagers.some(m => m.clubId === club.id);
+  const reason = humanSeller && club.id !== ownId ? 'Transferências entre clubes humanos exigem negociação bilateral ainda não implementada.' : club.id === ownId ? 'O jogador já pertence ao seu clube.' : !playerInterest ? 'O jogador não tem interesse no projeto atual.' : !clubInterest ? 'O clube não pode liberar este jogador sem comprometer o elenco.' : finance.cash < askingPrice ? 'Caixa insuficiente.' : finance.wageBill + entry.salary > finance.wageLimit ? 'Limite de folha excedido.' : null;
   return { ...finance, salary: entry.salary, playerInterest, clubInterest, askingPrice, reason };
 }
 export function toggleWatchlist(career: DetailedCareer, id: string): DetailedCareer {
@@ -97,14 +106,26 @@ export function toggleWatchlist(career: DetailedCareer, id: string): DetailedCar
   const watchlist = career.management.watchlist.includes(id) ? career.management.watchlist.filter(p => p !== id) : [...career.management.watchlist, id];
   return { ...career, management: { ...career.management, watchlist } };
 }
-export function finalizeTransfer(career: DetailedCareer, id: string, amount: number, active: boolean): DetailedCareer {
+export function finalizeTransfer(career: DetailedCareer, id: string, amount: number, active: boolean, actor?: ManagerActor): DetailedCareer {
+  const manager = requireManager(career, actor);
   if (active) throw new Error('Transferências só podem ser finalizadas após o apito final da rodada.');
   if (!career.management || career.schemaVersion !== 3) throw new Error('Ative a gestão antes de negociar.');
-  const preview = transferPreview(career, id);
+  const preview = transferPreview(career, id, actor);
   if (preview.reason) throw new Error(preview.reason);
   if (!Number.isSafeInteger(amount) || amount < preview.askingPrice || amount > preview.cash) throw new Error('Oferta inválida ou acima do caixa disponível.');
   const seller = currentClubs(career).find(club => club.players.some(player => player.id === id))!;
-  return { ...career, management: { ...career.management, transfers: [...career.management.transfers, { round: career.round, playerId: id, from: seller.id, to: career.origin.managedClubId, amount }] } };
+  if (isModernCareer(career)) {
+    if (career.humanManagers.some(m => m.clubId === seller.id)) throw new Error('Transferências entre clubes humanos exigem negociação bilateral ainda não implementada.');
+    const next = structuredClone(career), index = next.management.transfers.length;
+    const transferId = `transfer:${career.round}:${index}:${id}`;
+    next.management.transfers.push({ id: transferId, managerId: manager.id, round: career.round, playerId: id, from: seller.id, to: manager.clubId, amount });
+    for (const [clubId, value] of [[seller.id, amount], [manager.clubId, -amount]] as const) {
+      appendLedger(next.management.economy, { id: `${transferId}:${clubId}`, round: career.round, clubId, type: 'transfer', amount: safeMoney(value), transferIndex: index, managerId: manager.id });
+      ledgerCash(next, clubId);
+    }
+    return next;
+  }
+  return { ...career, management: { ...career.management, transfers: [...career.management.transfers, { round: career.round, playerId: id, from: seller.id, to: manager.clubId, amount }] } };
 }
 // Observação é metadado: pode mudar durante a partida sem invalidar o fechamento.
 export function simulationFingerprint(career: DetailedCareer): string {

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { loadLegacyCareer } from './legacyCareer';
 import fs from 'node:fs';
 import { createCareer } from '../../src/domain/game';
 import { migrateCareer } from '../../src/domain/roundSimulator';
@@ -21,7 +22,7 @@ test('gestão: observação na pausa, contratação após apito e save v3 com hi
   const original = upgradeManagement(migrateCareer(createCareer(data, data.clubs[0].id, 12345)));
   const target = marketPlayers(original).find(row => transferPreview(original, row.player.id).reason === null)!;
   await page.goto('/'); await load(page, original);
-  await page.getByRole('button', { name: 'Acompanhar ao vivo', exact: true }).click();
+  await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
   await page.getByRole('button', { name: 'Pausar', exact: true }).click();
   const clock = await page.locator('.mini-score .clock').innerText();
   await page.getByRole('button', { name: 'Mercado', exact: true }).click();
@@ -47,7 +48,7 @@ test('gestão: observação na pausa, contratação após apito e save v3 com hi
   expect(bought.management.watchlist).toContain(target.player.id);
   expect(bought.management.transfers).toHaveLength(1);
   expect(bought.origin).toEqual(original.origin);
-  await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
+  await page.getByRole('button', { name: 'Simular rodada rapidamente', exact: true }).click();
   const played = await save(page);
   expect(Object.keys(played.management.ratingTotals).length).toBeGreaterThan(0);
   page.once('dialog', dialog => dialog.accept()); await load(page, played);
@@ -55,8 +56,7 @@ test('gestão: observação na pausa, contratação após apito e save v3 com hi
   expect(errors).toEqual([]);
 });
 test('gestão: ativação explícita, competição real, ficha por teclado e mobile sem overflow', async ({ page }) => {
-  await page.goto('/'); await page.locator('input[name=club]').first().check();
-  await page.getByRole('button', { name: 'Iniciar carreira', exact: true }).click();
+  await page.goto('/'); await loadLegacyCareer(page);
   await page.getByRole('button', { name: 'Mercado', exact: true }).click();
   page.once('dialog', dialog => dialog.dismiss()); await page.getByRole('button', { name: 'Ativar gestão', exact: true }).click();
   expect((await save(page)).schemaVersion).toBe(1);

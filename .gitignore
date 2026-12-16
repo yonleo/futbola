@@ -32,6 +32,8 @@ playwright-report/
 # Referências de terceiros, entradas locais e saídas geradas
 /referencias/
 /src/data/*.json
+/public/dados/*.json
+/public/dados/**/*.json
 /docs/importacao-mvp.json
 /Jogar-Brasfoot.html
 

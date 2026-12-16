@@ -1,5 +1,9 @@
 # Central da Rodada ao Vivo — interface retrô
 
+## Atualização do fluxo — 16/12/2026
+
+Novas carreiras React já começam em attributes-1/gestão v3 e Jogar rodada inicia esta central. O timer agora usa 1x=1000 ms, 2x=500 ms, 4x=250 ms e 8x=125 ms por minuto. Turbo foi substituído por 8x; Simular Restante permanece secundário e com confirmação. Saves antigos conservam seu modelo; a migração manual citada no registro histórico abaixo aplica-se apenas a eles. Contratos e fluxo atual em ../GAME_ARCHITECTURE.md.
+
 ## Escopo
 
 Incremento solicitado em 15/12/2026, sobre o motor detailed-1 existente. A central completa aparece em carreiras explicitamente migradas por **Ativar motor detalhado**; carreiras clássicas e HTML mínimo preservam a experiência compatível anterior. Não há migração silenciosa nem cópia de aparência/código de jogo ou serviço existente. Notas e faixas são uma apresentação original dos cálculos internos, não o algoritmo oficial de outra plataforma.

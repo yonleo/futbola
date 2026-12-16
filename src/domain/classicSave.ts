@@ -14,6 +14,8 @@ function fail(): never { throw new Error('Save inconsistente. Carregue um arquiv
 export function decodeSave(text: string): Career {
   if (new TextEncoder().encode(text).length > 8 * 1024 * 1024) throw new Error('O save excede 8 MB.');
   let raw: unknown; try { raw = JSON.parse(text); } catch { throw new Error('Arquivo JSON inválido.'); }
+  if (raw && typeof raw === 'object' && ['architectureVersion','competitions','humanManagers','managerStates','management'].some(key=>Object.hasOwn(raw,key))) throw new Error('Contrato moderno incompatível com save clássico.');
+  if (raw && typeof raw === 'object' && 'fixtures' in raw && Array.isArray(raw.fixtures) && raw.fixtures.some(f => f && typeof f === 'object' && Object.hasOwn(f,'competitionId'))) throw new Error('Partidas com competitionId exigem contrato moderno.');
   const parsed = schema.safeParse(raw);
   if (!parsed.success) throw new Error('Formato de save inválido ou versão incompatível.');
   const c: Career = parsed.data;
