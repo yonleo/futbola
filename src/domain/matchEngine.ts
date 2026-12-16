@@ -222,7 +222,7 @@ export function stepMinute(state: DetailedMatch): DetailedMatch {
     const shooters = field(team).filter(p => FORMATIONS[team.tactics.formation][p.slot!].y >= 65);
     const shooter = pick(shooters.length ? shooters : field(team));
     const isCounter = transition && (team.tactics.style === 'counter' || rivalMod.exposure > B.counterExposureThreshold);
-    const attackType = restart === 'rebound' ? 'rebound' : restart ? 'setPiece' : isCounter ? 'counter' : 'positional';
+    const attackType = restart === 'rebound' ? 'rebound' : restart === 'corner' || restart === 'freeKick' ? 'setPiece' : isCounter ? 'counter' : 'positional';
     let quality = B.qualityBase + rng() * B.qualityRange + (own.movement - rival.defense) / B.qualityDefenseScale;
     quality *= mod.quality * rivalMod.exposure;
     if (isCounter) quality += B.counterQuality + Math.max(0, rivalMod.exposure - 1) * B.counterSpaceBonus + (team.tactics.style === 'counter' ? B.specialistCounterBonus : 0);
@@ -262,7 +262,10 @@ export function stepMinute(state: DetailedMatch): DetailedMatch {
     emit(s, { type: goal ? 'goal' : 'shot', teamId: team.id, playerId: shooter.player.id, ...(goal && creator ? { assistId: creator.player.id } : {}), quality, onTarget, outcome, sequenceId, zone: 'attacking', phase: 'finish', attackType,
       description: goal ? 'Gol após finalização.' : blocked ? 'Finalização bloqueada.' : onTarget ? 'Defesa do goleiro.' : 'Finalização para fora.' });
     danger[side] += B.momentumShot + quality * B.momentumXg;
-    s.possession = undefined;
+    // A concluded shot has a football restart, not a fresh neutral possession draw.
+    s.possession = { side: opposite(side), zone: goal ? 'midfield' : 'defensive', transition: false,
+      restart: goal ? 'kickoff' : onTarget ? 'keeperHold' : 'goalKick' };
+    if (blocked) s.possession = { side: opposite(side), zone: 'defensive', transition: true };
     if (!goal && (blocked || onTarget)) {
       const restartRoll = rng();
       if (restartRoll < (blocked ? B.cornerFromBlock : B.cornerFromSave)) {

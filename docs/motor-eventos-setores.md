@@ -8,7 +8,7 @@ A API startDetailedMatch usa events-1 por padrão; simulationModel:'legacy' pres
 
 ## Sequência causal
 
-Cada minuto contém dois episódios de posse. O primeiro controle é disputado por meio-campo, número de jogadores, plano tático e mando moderado. Perdas e desarmes definem o próximo controlador/zona; faltas reiniciam com bola parada; desvio/defesa pode produzir escanteio/rebote. Não são sorteados posse, falta e gol como contadores independentes.
+Cada minuto contém dois episódios de posse. O primeiro controle é disputado por meio-campo, número de jogadores, plano tático e mando moderado. Perdas e desarmes definem o próximo controlador/zona; faltas reiniciam com bola parada; desvio/defesa pode produzir escanteio/rebote. Gol dá saída no meio ao adversário; chute para fora dá tiro de meta, defesa sem rebote/escanteio mantém o goleiro rival com a bola. Esses reinícios não recebem o bônus de criação/qualidade de escanteio ou falta. Não são sorteados posse, falta e gol como contadores independentes.
 
 1. Recuperação/disputa registra recovery e, em recuperação alta, interception. O plano de pressão altera a zona onde começa a sequência.
 2. Progressão entre defesa, meio e ataque exige passes completos e superar o setor/pressão rival. Passe errado ou desarme termina a sequência e gera turnover. Bola longa pula o setor intermediário, perdendo precisão/controle.
@@ -41,10 +41,10 @@ ratings.ts mantém notas originais3..10/uma decimal, por ações cumulativas, in
 
 O arquivo continua limitado a32MB (clássico8MB). Resultados events-1 transportam recovery/pass/progression/turnover em packedEvents com tuplas indexadas e dicionários locais. Não é descarte: o decode reconstrói exatamente eventos/ordem/IDs/campos antes da validação. Eventos decisivos continuam objetos em events. Consumidores devem usar o codec público para ler a história integral; JSON.parse sozinho não expande circulação.
 
-O decoder verifica tuplas/índices/dicionários, limite de600.000 eventos empacotados e100MB expandidos, relações por proprietário histórico, sequência iniciada por recuperação, progressão, ausência de chute após perda, partição de tiros, passes, xG, cartões, momentum/MVP e totais da carreira. Save legado não recebe packing. Partida parcial segue como snapshot interno, sem importação pública/autosave.
+O decoder verifica tuplas/índices/dicionários, limite de600.000 eventos empacotados e100MB expandidos, relações por proprietário histórico, sequência iniciada por recuperação, progressão, ausência de chute após perda, assistência vinculada ao passe de criação, cartão/pancada precedido por falta (cartão do mesmo infrator), partição de tiros, passes, xG, cartões, momentum/MVP e totais da carreira. Save legado não recebe packing. Partida parcial segue como snapshot interno, sem importação pública/autosave.
 
 ## Calibração e limites
 
 A suíte tests/matchEngine.test.ts usa200 seeds fixas por cenário, equipes sintéticas, IDs/bancos independentes, campo neutro e IA desligada para isolar mecanismos. Mede paridade, hierarquia invertida, atributos por função, expulsão controlada, energia/trocas aos60, estilos e distribuições. Trocas com energia30 são comparadas na janela60..95 por diferenças de contadores, não por totais anteriores. Faixas são tolerâncias comportamentais amplas, não ajuste a uma liga real nem garantia de equilíbrio competitivo final. Não transformar o resultado de uma amostra em probabilidade exata universal.
 
-Resultados efetivamente executados, números finais e limites ficam em [Relatório de calibração](relatorio-calibracao-events-1.md) e em PROGRESSO.md. Na validação final passaram 98 testes de domínio/importação (zero ignorados), build/tipagem, smoke HTML e 14 testes Edge tanto em desenvolvimento como em produção. Nenhuma aprovação é inferida da mera existência de testes.
+Resultados efetivamente executados, números finais e limites ficam em [Relatório de calibração](relatorio-calibracao-events-1.md) e em PROGRESSO.md. Antes da revisão passaram 98 testes e 14 cenários Edge em cada ambiente. Após as três correções da revisão passaram 101 testes de domínio/importação (zero ignorados), build/tipagem, smoke HTML e novamente 14 cenários Edge em desenvolvimento e 14 em produção, sequenciais e sem edições concorrentes. Nenhuma aprovação é inferida da mera existência de testes.

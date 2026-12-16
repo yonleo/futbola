@@ -80,7 +80,7 @@ export interface DetailedResult {
 }
 export interface DetailedMatch {
   simulationModel?: SimulationModel;
-  possession?: { side: Side; zone: Zone; transition: boolean; restart?: 'corner' | 'rebound' | 'freeKick' };
+  possession?: { side: Side; zone: Zone; transition: boolean; restart?: 'corner' | 'rebound' | 'freeKick' | 'kickoff' | 'goalKick' | 'keeperHold' };
   sequenceCount?: number;
   stateVersion: 2;
   engineVersion: 'detailed-1';

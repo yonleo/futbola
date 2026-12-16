@@ -105,7 +105,7 @@ function packEvents(r: DetailedResult) {
 function validateResult(r: DetailedResult, homeId: string, awayId: string, roster: Map<string, string>) {
   const end = r.momentumByMinute.length;
   const causal = r.simulationModel === 'events-1';
-  const sequences = new Map<string, { teamId: string; playerId?: string; minute: number; zone: NonNullable<DetailedResult['events'][number]['zone']>; stopped: boolean; finished: boolean; outcome?: DetailedResult['events'][number]['outcome']; offensiveRecovery: boolean }>();
+  const sequences = new Map<string, { teamId: string; playerId?: string; minute: number; zone: NonNullable<DetailedResult['events'][number]['zone']>; stopped: boolean; finished: boolean; creatorId?: string; foulPlayerId?: string; outcome?: DetailedResult['events'][number]['outcome']; offensiveRecovery: boolean }>();
   let currentSequence: string | undefined;
   if (new Set(r.events.map(event => event.id)).size !== r.events.length || r.events.some((event, i) => event.minute > end || (i > 0 && event.minute < r.events[i - 1].minute))) fail();
   for (const event of r.events) {
@@ -144,6 +144,10 @@ function validateResult(r: DetailedResult, homeId: string, awayId: string, roste
         break;
       case 'pass':
         if (event.completed === undefined || (event.phase !== 'progression' && event.phase !== 'creation') || event.teamId !== sequence.teamId || event.zone !== sequence.zone || sequence.stopped || sequence.finished) fail();
+        if (event.phase === 'creation') {
+          if (!event.completed || event.zone !== 'attacking' || sequence.creatorId) fail();
+          sequence.creatorId = event.playerId;
+        }
         if (!event.completed) sequence.stopped = true;
         break;
       case 'progression': {
@@ -155,6 +159,7 @@ function validateResult(r: DetailedResult, homeId: string, awayId: string, roste
       case 'goal':
       case 'shot':
         if (event.phase !== 'finish' || event.zone !== 'attacking' || sequence.zone !== 'attacking' || event.teamId !== sequence.teamId || sequence.stopped || sequence.finished || event.outcome === undefined || (event.type === 'goal') !== (event.outcome === 'goal') || event.onTarget !== (event.outcome === 'goal' || event.outcome === 'save')) fail();
+        if (event.type === 'goal' && event.assistId !== sequence.creatorId) fail();
         sequence.finished = true;
         sequence.outcome = event.outcome;
         break;
@@ -175,7 +180,11 @@ function validateResult(r: DetailedResult, homeId: string, awayId: string, roste
       case 'red':
       case 'injury':
         if (event.phase !== 'progression' || event.zone !== sequence.zone || sequence.finished || (event.type === 'injury' ? event.teamId !== sequence.teamId : event.teamId === sequence.teamId)) fail();
-        if (event.type === 'foul') sequence.stopped = true;
+        if (event.type === 'foul') {
+          if (sequence.stopped || sequence.foulPlayerId) fail();
+          sequence.foulPlayerId = event.playerId;
+          sequence.stopped = true;
+        } else if (!sequence.foulPlayerId || (event.type !== 'injury' && event.playerId !== sequence.foulPlayerId)) fail();
         break;
       case 'corner':
         if (event.phase !== 'restart' || event.zone !== 'attacking' || event.teamId !== sequence.teamId || !sequence.finished || (sequence.outcome !== 'blocked' && sequence.outcome !== 'save')) fail();

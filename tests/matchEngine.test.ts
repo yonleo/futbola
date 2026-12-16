@@ -250,6 +250,32 @@ test('events-1: instantâneo = ao vivo = JSON retomado; pausa/decisões não mut
   }
 });
 
+test('events-1: gol/fora/defesa reiniciam com o rival; escanteio e rebote preservam ataque', () => {
+  const observed = new Set<string>();
+  for (const seed of SEEDS.slice(0, 20)) {
+    const result = finishDetailedMatch(start(seed)).result;
+    for (const [i, shot] of result.events.entries()) {
+      if (shot.type !== 'goal' && shot.type !== 'shot') continue;
+      const following = result.events.slice(i + 1);
+      const next = following.find(e => e.type === 'recovery');
+      if (!next) continue;
+      const corner = following.find(e => e.sequenceId === shot.sequenceId && e.type === 'corner');
+      if (shot.outcome === 'goal' || shot.outcome === 'offTarget' || (shot.outcome === 'save' && next.teamId !== shot.teamId)) {
+        assert.notEqual(next.teamId, shot.teamId);
+        assert.equal(next.phase, 'restart');
+        assert.equal(next.zone, shot.outcome === 'goal' ? 'midfield' : 'defensive');
+        observed.add(shot.outcome!);
+      } else if (corner || (shot.outcome === 'save' && next.teamId === shot.teamId)) {
+        assert.equal(next.teamId, shot.teamId);
+        assert.equal(next.phase, 'restart');
+        assert.equal(next.zone, 'attacking');
+        observed.add(corner ? 'corner' : 'rebound');
+      }
+    }
+  }
+  for (const outcome of ['goal', 'offTarget', 'save', 'corner', 'rebound']) assert(observed.has(outcome), `sem cobertura de ${outcome}`);
+});
+
 test('events-1: reputação/porte/nome/overall não substituem atributos no campo', () => {
   const seed = SEEDS[0];
   const changedHome = structuredClone(equalHome), changedAway = structuredClone(equalAway);

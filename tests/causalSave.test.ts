@@ -44,6 +44,38 @@ test('events-1 save: índices, dicionários e cadeia causal adulterados são rej
   const missing = structuredClone(career); missing.results[id].events.find(e => e.type === 'recovery')!.type = 'turnover';
   assert.throws(() => encodeDetailedSave(missing), /inconsistente/);
 });
+test('events-1 save: assistência deve corresponder ao passe de criação mesmo com totais ajustados', () => {
+  const career = completed();
+  const result = Object.values(career.results).find(r => r.events.some(e => e.type === 'goal' && e.assistId))!;
+  const goal = result.events.find(e => e.type === 'goal' && e.assistId)!;
+  const creation = result.events.find(e => e.type === 'pass' && e.phase === 'creation' && e.sequenceId === goal.sequenceId)!;
+  assert.equal(creation.playerId, goal.assistId);
+  const replacement = career.origin.clubs.find(c => c.id === goal.teamId)!.players.find(p => p.id !== goal.assistId && p.id !== goal.playerId)!;
+  career.players[goal.assistId!].assists--;
+  career.players[replacement.id].assists++;
+  goal.assistId = replacement.id;
+  assert.throws(() => decodeDetailedSave(JSON.stringify(career)), /inconsistente/);
+});
+
+test('events-1 save: cartão exige falta antecedente do mesmo infrator', () => {
+  const career = completed();
+  const result = Object.values(career.results).find(r => r.events.some(e => e.type === 'yellow'))!;
+  const yellow = result.events.find(e => e.type === 'yellow')!;
+  const foul = result.events.find(e => e.type === 'foul' && e.sequenceId === yellow.sequenceId)!;
+  assert.equal(foul.playerId, yellow.playerId);
+  const changedCulprit = structuredClone(career);
+  const alteredFoul = Object.values(changedCulprit.results).flatMap(r => r.events).find(e => e.id === foul.id && e.sequenceId === foul.sequenceId && e.teamId === foul.teamId && e.minute === foul.minute);
+  // Result-local IDs can repeat: mutate the matching result directly instead.
+  const resultId = Object.entries(career.results).find(([, r]) => r === result)![0];
+  assert(alteredFoul);
+  changedCulprit.results[resultId].events.find(e => e.id === foul.id)!.playerId = career.origin.clubs.find(c => c.id === foul.teamId)!.players.find(p => p.id !== foul.playerId)!.id;
+  assert.throws(() => decodeDetailedSave(JSON.stringify(changedCulprit)), /inconsistente/);
+  result.events = result.events.filter(e => e !== foul);
+  (foul.teamId === career.origin.fixtures.find(f => f.id === resultId)!.homeId ? result.homeStats : result.awayStats).fouls--;
+  result.momentumByMinute[foul.minute - 1].eventIds = result.momentumByMinute[foul.minute - 1].eventIds.filter(id => id !== foul.id);
+  assert.throws(() => decodeDetailedSave(JSON.stringify(career)), /inconsistente/);
+});
+
 test('legacy detailed: carreira sem marca continua no loop anterior e save sem packing', () => {
   const career = migrateCareer(createCareer(dataset, dataset.clubs[0].id, 42));
   delete career.simulationModel;
