@@ -2,7 +2,7 @@ import type { Career, Club, Player } from './types';
 import type { Tactics, FormationSlot } from './tactics';
 import type { PlayerActions } from './ratings';
 
-export type SimulationModel = 'events-1' | 'legacy';
+export type SimulationModel = 'attributes-1' | 'events-1' | 'legacy';
 export type Zone = 'defensive' | 'midfield' | 'attacking';
 export type Phase = 'recovery' | 'progression' | 'creation' | 'finish' | 'restart';
 export type Side = 'home' | 'away';
@@ -59,6 +59,7 @@ export interface DetailedEvent {
   completed?: boolean;
   description?: string;
   attackType?: 'positional' | 'counter' | 'setPiece' | 'rebound';
+  delivery?: 'openPlay' | 'header' | 'penalty' | 'directFreeKick' | 'crossFreeKick';
   quality?: number;
   onTarget?: boolean;
   tactics?: Tactics;
@@ -80,7 +81,7 @@ export interface DetailedResult {
 }
 export interface DetailedMatch {
   simulationModel?: SimulationModel;
-  possession?: { side: Side; zone: Zone; transition: boolean; restart?: 'corner' | 'rebound' | 'freeKick' | 'kickoff' | 'goalKick' | 'keeperHold' };
+  possession?: { side: Side; zone: Zone; transition: boolean; restart?: 'corner' | 'rebound' | 'freeKick' | 'penalty' | 'kickoff' | 'goalKick' | 'keeperHold' };
   sequenceCount?: number;
   stateVersion: 2;
   engineVersion: 'detailed-1';
@@ -123,6 +124,11 @@ export interface PlayerCareerRecord {
 // Resultados novos não são convertidos em gols/chutes fictícios do formato antigo.
 export interface DetailedCareer {
   simulationModel?: SimulationModel;
+  attributeDevelopment?: {
+    model: 'attributes-1';
+    players: Record<string, { attributes: import('./attributes').PlayerAttributes; lastDelta: Partial<import('./attributes').PlayerAttributes>; overallDelta: number }>;
+    focus: import('./development').TrainingFocus;
+  };
   schemaVersion: 2 | 3;
   management?: import('./management').Management;
   engineVersion: 'detailed-1';

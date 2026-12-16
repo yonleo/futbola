@@ -1,6 +1,9 @@
 import { currentClubs, ratingTotals, simulationFingerprint } from './management';
 import { autoLineup, standings } from './game';
 import { hash } from './random';
+import { getPlayerAttributes } from './attributes';
+import { recoverPlayerEnergy } from './energy';
+import { developPlayer, TRAINING_FOCI, type TrainingFocus } from './development';
 import { DEFAULT_TACTICS } from './tactics';
 import { startDetailedMatch, stepMinute as stepMatchMinute, applyMatchDecision, pauseMatch, resumeMatch } from './matchEngine';
 import type { Career, Club, Standing } from './types';
@@ -13,6 +16,17 @@ export function migrateCareer(career: Career): DetailedCareer {
   for (const club of career.clubs) for (const player of club.players) players[player.id] = { energy: 100, goals: 0, assists: 0, yellowCards: 0, redCards: 0, suspendedGames: 0, yellowCycle: 0 };
   for (const fixture of career.fixtures) for (const event of fixture.result?.events ?? []) if (event.type === 'goal') players[event.playerId].goals++;
   return { schemaVersion: 2, engineVersion: 'detailed-1', simulationModel: 'events-1', origin: structuredClone(career), round: career.round, results: {}, players, tactics: { ...DEFAULT_TACTICS, mentality: career.mentality } };
+}
+// Explicit opt-in; importing or resuming an old career never activates this model.
+export function activateIndividualAttributes(career: DetailedCareer): DetailedCareer {
+  if (career.simulationModel === 'attributes-1' && career.attributeDevelopment) return career;
+  const players = Object.fromEntries(currentClubs(career).flatMap(club => club.players.map(player =>
+    [player.id, { attributes: { ...getPlayerAttributes(player) }, lastDelta: {}, overallDelta: 0 }])));
+  return { ...structuredClone(career), simulationModel: 'attributes-1', attributeDevelopment: { model: 'attributes-1', players, focus: 'balanced' } };
+}
+export function setTrainingFocus(career: DetailedCareer, focus: TrainingFocus): DetailedCareer {
+  if (career.simulationModel !== 'attributes-1' || !career.attributeDevelopment || !Object.hasOwn(TRAINING_FOCI, focus)) throw new Error('Foco de treino inválido ou atributos não ativados.');
+  return { ...career, attributeDevelopment: { ...career.attributeDevelopment, focus } };
 }
 function eligibleClub(club: Club, career: DetailedCareer): Club {
   return { ...club, players: club.players.filter(player => career.players[player.id].suspendedGames === 0) };
@@ -89,6 +103,18 @@ export function commitRound(career: DetailedCareer, round: DetailedRound): Detai
       if (team.id === career.origin.managedClubId) next.tactics = structuredClone(team.tactics);
     }
   }
+  if (next.simulationModel === 'attributes-1' && next.attributeDevelopment) {
+    const participation = new Map(round.matches.flatMap(({ state }) => [state.home, state.away].flatMap(team =>
+      Object.values(team.players).map(player => [player.player.id, { minutes: player.actions.minutes, rating: player.rating }] as const))));
+    // One deterministic development per roster member and committed round, including
+    // unused substitutes/suspended players with zero real minutes (training only).
+    for (const club of currentClubs(career)) for (const player of club.players) {
+      const played = participation.get(player.id) ?? { minutes: 0, rating: 6 };
+      const evolved = developPlayer(player, { seed: hash(`${career.origin.seed}:development:${career.round}:${player.id}`), ...played,
+        focus: club.id === career.origin.managedClubId ? next.attributeDevelopment.focus : 'balanced', phase: 'round', round: career.round });
+      next.attributeDevelopment.players[player.id] = { attributes: { ...getPlayerAttributes(evolved.player) }, lastDelta: { ...evolved.development.deltas }, overallDelta: evolved.development.overallDelta };
+    }
+  }
   // Recuperação entre rodadas não acontece aqui: o fechamento preserva o cansaço real.
   // Descanso é uma decisão explícita de calendário, para não recuperar duas vezes.
   if (next.management) next.management.ratingTotals = ratingTotals(next);
@@ -98,7 +124,11 @@ export function commitRound(career: DetailedCareer, round: DetailedRound): Detai
 export function recoverPlayers(career: DetailedCareer, days: number): DetailedCareer {
   if (!Number.isInteger(days) || days < 0 || days > 30) throw new Error('Dias de recuperação devem estar entre 0 e 30.');
   const next = structuredClone(career);
-  for (const record of Object.values(next.players)) record.energy = Math.min(100, record.energy + days * 8);
+  if (career.simulationModel === 'attributes-1') {
+    for (const club of currentClubs(career)) for (const player of club.players) {
+      next.players[player.id].energy = recoverPlayerEnergy(player, next.players[player.id].energy, days);
+    }
+  } else for (const record of Object.values(next.players)) record.energy = Math.min(100, record.energy + days * 8);
   return next;
 }
 // Agenda provisória explícita: uma recuperação de três dias por rodada, inclusive folga.

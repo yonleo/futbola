@@ -4,6 +4,7 @@ import { MATCH_BALANCE as B } from './matchBalance';
 import { DEFAULT_TACTICS, FORMATIONS, getEffectivePlayerAttributes, tacticalModifiers, validateTactics } from './tactics';
 import { emptyPlayerActions, ratePlayer, selectMvp } from './ratings';
 import * as legacy from './legacyMatchEngine';
+import { startAttributeMatch, stepAttributeMinute, attributeDecision } from './attributeMatchEngine';
 import type { Club } from './types';
 import type { DetailedEvent, DetailedMatch, DetailedStats, LivePlayer, LiveTeam, MatchCommand, MatchOptions, PitchPlayer, Side, Zone } from './detailedTypes';
 export type { DetailedMatch, DetailedResult, MatchCommand, MatchOptions, MomentumPoint } from './detailedTypes';
@@ -34,6 +35,7 @@ export function teamStrength(team: LiveTeam) {
     movement: sector(y => y >= 65, 'passing'), buildUp: sector(y => y < 65, 'passing') };
 }
 export function startDetailedMatch(home: Club, away: Club, options: MatchOptions): DetailedMatch {
+  if (options.simulationModel === 'attributes-1') return startAttributeMatch(home, away, options);
   if (options.simulationModel === 'legacy') return legacy.startDetailedMatch(home, away, options);
   if (options.simulationModel !== undefined && options.simulationModel !== 'events-1') throw new Error('Modelo de simulação inválido.');
   // Reuse only validated roster construction, not the legacy simulation loop.
@@ -73,6 +75,7 @@ function command(s: DetailedMatch, side: Side, c: MatchCommand) {
   return emit(s, { type: 'substitution', teamId: team.id, playerId: out.player.id, otherPlayerId: input.player.id, description: 'Substituição.' });
 }
 export function applyMatchDecision(s: DetailedMatch, side: Side, c: MatchCommand): DetailedMatch {
+  if (s.simulationModel === 'attributes-1') return attributeDecision(s, side, c);
   if (s.simulationModel !== 'events-1') return legacy.applyMatchDecision(s, side, c);
   if (side !== 'home' && side !== 'away') throw new Error('Lado inválido.');
   if (s.status === 'finished') throw new Error('A partida já terminou.');
@@ -112,6 +115,7 @@ function cloneStep(s: DetailedMatch): DetailedMatch {
     result: { ...s.result, homeStats: { ...s.result.homeStats }, awayStats: { ...s.result.awayStats }, events: [...s.result.events], momentumByMinute: [...s.result.momentumByMinute], ratings: { ...s.result.ratings } }, decisions: [...s.decisions] };
 }
 export function stepMinute(state: DetailedMatch): DetailedMatch {
+  if (state.simulationModel === 'attributes-1') return stepAttributeMinute(state);
   if (state.simulationModel !== 'events-1') return legacy.stepMinute(state);
   if (state.status === 'paused') return state;
   if (state.status === 'finished' || state.minute >= state.endMinute) throw new Error('A partida já terminou.');

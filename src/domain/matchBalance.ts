@@ -34,6 +34,11 @@ export const MATCH_BALANCE = Object.freeze({
   momentumRecovery: 2, momentumProgression: 5, momentumShot: 10, momentumXg: 75,
 });
 // Pesos de nota são originais e saturados por categoria; sem bônus por reputação/força.
+export const ATTRIBUTE_BALANCE = Object.freeze({
+  sequences: 2, pressAttempt: .48, pressWin: .16, pressScale: 180,
+  pass: .83, progression: .82, creation: .21, foul: .038,
+  penaltyFromAttackingFoul: .055, quality: .055, qualityRange: .13, conversionScale: 170,
+});
 export const RATING_BALANCE = Object.freeze({
   xgCreated: .08, xgConverted: .05, baseline: 6.2, goal: .9, assist: .6, onTarget: .05, keyPass: .10,
   tackleDefense: .08, tackleOther: .05, interceptionDefense: .07, interceptionOther: .04,

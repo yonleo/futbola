@@ -1,5 +1,7 @@
 import { currentClubs, finalizeTransfer, ratingTotals } from './management';
 import { z } from 'zod';
+import { ATTRIBUTE_NAMES } from './attributes';
+import { TRAINING_FOCI } from './development';
 import { decodeSave } from './classicSave';
 import { hash } from './random';
 import { validateTactics } from './tactics';
@@ -7,17 +9,21 @@ import type { DetailedCareer, DetailedEvent, DetailedResult } from './detailedTy
 const id = z.string().min(1).max(200);
 const count = z.number().int().min(0).max(20000);
 const percent = z.number().min(0).max(100);
-const simulationModel = z.enum(['events-1', 'legacy']);
+const simulationModel = z.enum(['events-1', 'legacy', 'attributes-1']);
+const delivery = z.enum(['openPlay', 'header', 'penalty', 'directFreeKick', 'crossFreeKick']);
 const stat = z.object({ possession: percent, possessionUnits: z.number().min(0).max(100), shots: count, onTarget: count, offTarget: count, blockedShots: count.optional(), offensiveRecoveries: count.optional(), bigChances: count, xg: z.number().min(0).max(200), corners: count, fouls: count, yellowCards: count, redCards: count, saves: count, passesAttempted: count, passesCompleted: count, passAccuracy: percent });
 const tacticsSchema = z.object({ mentality: z.enum(['ultraDefensive','defensive','balanced','attacking','ultraAttacking']), style: z.enum(['possession','tikiTaka','counter','buildUp','longBall','highPress','lowBlock']), formation: z.enum(['4-4-2','4-3-3','4-2-3-1','3-5-2','5-3-2']) });
+const attributeValues = z.object(Object.fromEntries(ATTRIBUTE_NAMES.map(name => [name, z.number().min(1).max(99).refine(value => Math.abs(value * 1e6 - Math.round(value * 1e6)) < 1e-6)])) as Record<typeof ATTRIBUTE_NAMES[number], z.ZodNumber>).strict();
+const attributeDeltas = z.object(Object.fromEntries(ATTRIBUTE_NAMES.map(name => [name, z.number().min(-98).max(98).refine(value => Math.abs(value * 1e6 - Math.round(value * 1e6)) < 1e-6).optional()])) as Record<typeof ATTRIBUTE_NAMES[number], z.ZodOptional<z.ZodNumber>>).strict();
+const attributeDevelopment = z.object({ model: z.literal('attributes-1'), players: z.record(id, z.object({ attributes: attributeValues, lastDelta: attributeDeltas, overallDelta: z.number().int().min(-98).max(98) }).strict()), focus: z.enum(Object.keys(TRAINING_FOCI) as [keyof typeof TRAINING_FOCI, ...(keyof typeof TRAINING_FOCI)[]]) }).strict();
 const rating = z.number().min(3).max(10).refine(value => Math.abs(value * 10 - Math.round(value * 10)) < 1e-8);
 // Eventos e vínculos não têm teto próprio: comandos entre ticks são ilimitados.
 // O limite global de 32 MB controla o arquivo; validateResult confere cada vínculo.
 const result = z.object({ simulationModel: simulationModel.optional(), context: z.object({ competitionId: id.optional(), homeStrength: z.number().min(0).max(100), awayStrength: z.number().min(0).max(100) }).strict().optional(), homeGoals: count, awayGoals: count, homeStats: stat, awayStats: stat,
-  events: z.array(z.object({ id, minute: z.number().int().min(0).max(97), teamId: id, type: z.enum(['goal','shot','yellow','red','substitution','tactics','corner','foul','tackle','interception','error','recovery','progression','pass','turnover','injury']), playerId: id.optional(), otherPlayerId: id.optional(), assistId: id.optional(), sequenceId: id.optional(), zone: z.enum(['defensive','midfield','attacking']).optional(), phase: z.enum(['recovery','progression','creation','finish','restart']).optional(), outcome: z.enum(['goal','save','offTarget','blocked']).optional(), completed: z.boolean().optional(), description: z.string().max(2000).optional(), attackType: z.enum(['positional','counter','setPiece','rebound']).optional(), quality: z.number().min(0).max(1).optional(), onTarget: z.boolean().optional(), tactics: tacticsSchema.optional(), reason: z.enum(['secondYellow','directRed','decision']).optional() })),
+  events: z.array(z.object({ id, minute: z.number().int().min(0).max(97), teamId: id, type: z.enum(['goal','shot','yellow','red','substitution','tactics','corner','foul','tackle','interception','error','recovery','progression','pass','turnover','injury']), playerId: id.optional(), otherPlayerId: id.optional(), assistId: id.optional(), sequenceId: id.optional(), zone: z.enum(['defensive','midfield','attacking']).optional(), phase: z.enum(['recovery','progression','creation','finish','restart']).optional(), outcome: z.enum(['goal','save','offTarget','blocked']).optional(), completed: z.boolean().optional(), description: z.string().max(2000).optional(), attackType: z.enum(['positional','counter','setPiece','rebound']).optional(), delivery: delivery.optional(), quality: z.number().min(0).max(1).optional(), onTarget: z.boolean().optional(), tactics: tacticsSchema.optional(), reason: z.enum(['secondYellow','directRed','decision']).optional() })),
   seed: z.number().int().min(0).max(4294967295), momentumByMinute: z.array(z.object({ minute: z.number().int().min(1).max(97), value: z.number().int().min(-100).max(100), eventIds: z.array(id) })).min(93).max(97),
   ratings: z.record(id, rating), mvp: z.object({ playerId: id, rating }).nullable() });
-const schema = z.object({ simulationModel: simulationModel.optional(), schemaVersion: z.union([z.literal(2), z.literal(3)]), management: z.object({ startedRound: z.number().int().min(1).max(63), watchlist: z.array(id), transfers: z.array(z.object({ round: z.number().int().min(1).max(63), playerId: id, from: id, to: id, amount: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER) })), ratingTotals: z.record(id, z.object({ sum: z.number().nonnegative(), appearances: z.number().int().nonnegative() })) }).optional(), engineVersion: z.literal('detailed-1'), origin: z.unknown(), round: z.number().int().min(1).max(63),
+const schema = z.object({ attributeDevelopment: attributeDevelopment.optional(), simulationModel: simulationModel.optional(), schemaVersion: z.union([z.literal(2), z.literal(3)]), management: z.object({ startedRound: z.number().int().min(1).max(63), watchlist: z.array(id), transfers: z.array(z.object({ round: z.number().int().min(1).max(63), playerId: id, from: id, to: id, amount: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER) })), ratingTotals: z.record(id, z.object({ sum: z.number().nonnegative(), appearances: z.number().int().nonnegative() })) }).optional(), engineVersion: z.literal('detailed-1'), origin: z.unknown(), round: z.number().int().min(1).max(63),
   results: z.record(id, result), tactics: z.unknown(), lineup: z.array(id).length(11).optional(), restedRound: z.number().int().min(1).max(63).optional(),
   players: z.record(id, z.object({ energy: percent, goals: count, assists: count, yellowCards: count, redCards: count, suspendedGames: count, yellowCycle: z.number().int().min(0).max(2) })) });
 function fail(): never { throw new Error('Save detailed-1 inconsistente.'); }
@@ -35,7 +41,7 @@ const packedSchema = z.object({
     dictionaryIndex, z.number().int().min(0).max(3), id,
     z.number().int().min(0).max(2), z.number().int().min(0).max(4),
     dictionaryIndex, z.number().int().min(-1).max(1), dictionaryIndex,
-  ], z.object({ otherPlayerId: id.optional(), assistId: id.optional(), outcome: z.enum(['goal','save','offTarget','blocked']).optional(), attackType: z.enum(['positional','counter','setPiece','rebound']).optional(), quality: z.number().min(0).max(1).optional(), onTarget: z.boolean().optional(), tactics: tacticsSchema.optional(), reason: z.enum(['secondYellow','directRed','decision']).optional() }).strict())).max(600000),
+  ], z.object({ otherPlayerId: id.optional(), assistId: id.optional(), outcome: z.enum(['goal','save','offTarget','blocked']).optional(), attackType: z.enum(['positional','counter','setPiece','rebound']).optional(), delivery: delivery.optional(), quality: z.number().min(0).max(1).optional(), onTarget: z.boolean().optional(), tactics: tacticsSchema.optional(), reason: z.enum(['secondYellow','directRed','decision']).optional() }).strict())).max(600000),
 }).strict();
 const objectValue = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 function unpackEvents(raw: unknown): unknown {
@@ -45,7 +51,7 @@ function unpackEvents(raw: unknown): unknown {
   for (const value of Object.values(raw.results)) {
     if (!objectValue(value)) continue;
     if (!Object.hasOwn(value, 'packedEvents')) continue;
-    if (value.simulationModel !== 'events-1' || !Array.isArray(value.events)) fail();
+    if (!['events-1', 'attributes-1'].includes(String(value.simulationModel)) || !Array.isArray(value.events)) fail();
     const parsed = packedSchema.safeParse(value.packedEvents);
     if (!parsed.success) fail();
     const packed = parsed.data;
@@ -83,7 +89,7 @@ function unpackEvents(raw: unknown): unknown {
   return raw;
 }
 function packEvents(r: DetailedResult) {
-  if (r.simulationModel !== 'events-1') return r;
+  if (r.simulationModel !== 'events-1' && r.simulationModel !== 'attributes-1') return r;
   const ids: string[] = [], descriptions: string[] = [];
   const idIndices = new Map<string, number>(), descriptionIndices = new Map<string, number>();
   const intern = (value: string, values: string[], indices: Map<string, number>) => {
@@ -104,8 +110,8 @@ function packEvents(r: DetailedResult) {
 }
 function validateResult(r: DetailedResult, homeId: string, awayId: string, roster: Map<string, string>) {
   const end = r.momentumByMinute.length;
-  const causal = r.simulationModel === 'events-1';
-  const sequences = new Map<string, { teamId: string; playerId?: string; minute: number; zone: NonNullable<DetailedResult['events'][number]['zone']>; stopped: boolean; finished: boolean; creatorId?: string; foulPlayerId?: string; outcome?: DetailedResult['events'][number]['outcome']; offensiveRecovery: boolean }>();
+  const causal = r.simulationModel === 'events-1' || r.simulationModel === 'attributes-1';
+  const sequences = new Map<string, { teamId: string; playerId?: string; minute: number; zone: NonNullable<DetailedResult['events'][number]['zone']>; stopped: boolean; finished: boolean; creatorId?: string; foulPlayerId?: string; outcome?: DetailedResult['events'][number]['outcome']; offensiveRecovery: boolean; previousFoul?: { teamId: string; zone: string }; restart: boolean }>();
   let currentSequence: string | undefined;
   if (new Set(r.events.map(event => event.id)).size !== r.events.length || r.events.some((event, i) => event.minute > end || (i > 0 && event.minute < r.events[i - 1].minute))) fail();
   for (const event of r.events) {
@@ -120,10 +126,10 @@ function validateResult(r: DetailedResult, homeId: string, awayId: string, roste
     const decision = event.type === 'tactics' || event.type === 'substitution';
     const shot = event.type === 'shot' || event.type === 'goal';
     if (!causal) {
-      if (['recovery','progression','pass','turnover','injury'].includes(event.type) || event.sequenceId !== undefined || event.zone !== undefined || event.phase !== undefined || event.outcome !== undefined || event.completed !== undefined || event.attackType !== undefined) fail();
+      if (['recovery','progression','pass','turnover','injury'].includes(event.type) || event.sequenceId !== undefined || event.zone !== undefined || event.phase !== undefined || event.outcome !== undefined || event.completed !== undefined || event.attackType !== undefined || event.delivery !== undefined) fail();
       continue;
     }
-    if ((event.outcome !== undefined && !shot) || (event.attackType !== undefined && !shot) || (event.completed !== undefined && event.type !== 'pass') || (event.assistId !== undefined && event.type !== 'goal')) fail();
+    if ((event.delivery !== undefined && (!shot || r.simulationModel !== 'attributes-1')) || (event.outcome !== undefined && !shot) || (event.attackType !== undefined && !shot) || (event.completed !== undefined && event.type !== 'pass') || (event.assistId !== undefined && event.type !== 'goal')) fail();
     if (decision) {
       if (event.sequenceId !== undefined || event.zone !== undefined || event.phase !== undefined) fail();
       continue; // Decisões em 0′ não têm sequência nem ponto de momentum.
@@ -133,8 +139,9 @@ function validateResult(r: DetailedResult, homeId: string, awayId: string, roste
     const newSequence = event.sequenceId !== currentSequence;
     if (newSequence) {
       if (sequences.has(event.sequenceId) || event.type !== 'recovery') fail();
+      const previous = currentSequence ? sequences.get(currentSequence) : undefined;
       currentSequence = event.sequenceId;
-      sequences.set(currentSequence, { teamId: event.teamId, playerId: event.playerId, minute: event.minute, zone: event.zone, stopped: false, finished: false, offensiveRecovery: false });
+      sequences.set(currentSequence, { teamId: event.teamId, playerId: event.playerId, minute: event.minute, zone: event.zone, stopped: false, finished: false, offensiveRecovery: false, restart: event.phase === 'restart', ...(previous?.foulPlayerId ? { previousFoul: { teamId: previous.teamId, zone: previous.zone } } : {}) });
     }
     const sequence = sequences.get(event.sequenceId)!;
     if (sequence.minute !== event.minute) fail();
@@ -159,7 +166,11 @@ function validateResult(r: DetailedResult, homeId: string, awayId: string, roste
       case 'goal':
       case 'shot':
         if (event.phase !== 'finish' || event.zone !== 'attacking' || sequence.zone !== 'attacking' || event.teamId !== sequence.teamId || sequence.stopped || sequence.finished || event.outcome === undefined || (event.type === 'goal') !== (event.outcome === 'goal') || event.onTarget !== (event.outcome === 'goal' || event.outcome === 'save')) fail();
-        if (event.type === 'goal' && event.assistId !== sequence.creatorId) fail();
+        if (event.delivery === 'crossFreeKick' && (event.attackType !== 'setPiece' || !sequence.restart || !sequence.creatorId || !sequence.previousFoul || sequence.previousFoul.teamId !== event.teamId || sequence.previousFoul.zone !== 'attacking')) fail();
+        if (event.delivery === 'penalty' || event.delivery === 'directFreeKick') {
+          if (event.attackType !== 'setPiece' || !sequence.restart || sequence.creatorId || event.assistId) fail();
+          if (!sequence.previousFoul || sequence.previousFoul.teamId !== event.teamId || sequence.previousFoul.zone !== 'attacking') fail();
+        } else if (event.type === 'goal' && event.assistId !== sequence.creatorId) fail();
         sequence.finished = true;
         sequence.outcome = event.outcome;
         break;
@@ -224,11 +235,13 @@ export function decodeDetailedSave(text: string): DetailedCareer {
   const career: DetailedCareer = { ...parsed.data, origin, tactics: validateTactics(parsed.data.tactics) };
   const roster = new Map(origin.clubs.flatMap(club => club.players.map(player => [player.id, club.id] as const)));
   if (roster.size !== Object.keys(career.players).length || [...roster.keys()].some(id => !career.players[id])) fail();
+  if ((career.simulationModel === 'attributes-1') !== !!career.attributeDevelopment) fail();
+  if (career.attributeDevelopment && (career.attributeDevelopment.model !== career.simulationModel || roster.size !== Object.keys(career.attributeDevelopment.players).length || [...roster.keys()].some(id => !career.attributeDevelopment!.players[id]))) fail();
   if ((career.schemaVersion === 3) !== !!career.management) fail();
   if (career.management) {
     const m = career.management;
     if (m.startedRound < origin.round || m.startedRound > career.round || new Set(m.watchlist).size !== m.watchlist.length || m.watchlist.some(id => !roster.has(id))) fail();
-    let replay: DetailedCareer = { ...career, round: m.startedRound, management: { ...m, transfers: [] } };
+    let replay: DetailedCareer = { ...career, attributeDevelopment: undefined, round: m.startedRound, management: { ...m, transfers: [] } };
     let previousRound = m.startedRound;
     for (const t of m.transfers) {
       if (t.round < previousRound || t.round > career.round || t.to !== origin.managedClubId) fail();

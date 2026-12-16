@@ -1,4 +1,5 @@
 import { autoLineup } from './game';
+import { playerOverall } from './attributes';
 import type { Club, Player } from './types';
 import type { DetailedCareer } from './detailedTypes';
 
@@ -16,7 +17,8 @@ export function playerValue(player: Player): number {
   return Math.round(player.overall ** 3 * Math.max(.45, (45 - player.age) / 20) / 1000) * 10000;
 }
 export const playerSalary = (player: Player): number => Math.max(1000, Math.round(playerValue(player) / 2000) * 100);
-export function currentClubs(career: DetailedCareer, round = career.round): Club[] {
+// Ownership replay uses the frozen source, independently of attribute development.
+function baseClubs(career: DetailedCareer, round = career.round): Club[] {
   const clubs = career.origin.clubs.map(club => ({ ...club, players: [...club.players] }));
   for (const transfer of career.management?.transfers ?? []) {
     if (transfer.round > round) continue;
@@ -28,6 +30,21 @@ export function currentClubs(career: DetailedCareer, round = career.round): Club
     to.players.push({ ...player, clubId: to.id });
   }
   return clubs;
+}
+export function currentClubs(career: DetailedCareer, round = career.round): Club[] {
+  const clubs = baseClubs(career, round);
+  if (career.simulationModel !== 'attributes-1' || !career.attributeDevelopment) return clubs;
+  return clubs.map(club => ({ ...club, players: club.players.map(player => {
+    const state = career.attributeDevelopment!.players[player.id];
+    if (!state) throw new Error('Estado de atributos incompleto.');
+    const projected = { ...player, individualAttributes: { ...state.attributes } };
+    return { ...projected, overall: playerOverall(projected) };
+  }) }));
+}
+// Financial eligibility remains anchored to the source ratings, so development cannot
+// retroactively invalidate a signed transfer or silently change the economy model.
+function financialCareer(career: DetailedCareer): DetailedCareer {
+  return career.attributeDevelopment ? { ...career, attributeDevelopment: undefined } : career;
 }
 export function ratingTotals(career: DetailedCareer): Management['ratingTotals'] {
   const totals: Management['ratingTotals'] = {};
@@ -42,9 +59,14 @@ export function upgradeManagement(career: DetailedCareer): DetailedCareer {
   return { ...structuredClone(career), schemaVersion: 3, management: { startedRound: career.round, watchlist: [], transfers: [], ratingTotals: ratingTotals(career) } };
 }
 export function marketPlayers(career: DetailedCareer): MarketPlayer[] {
+  const base = baseClubs(career);
   return currentClubs(career).flatMap(club => {
-    const lineup = autoLineup(club);
-    return club.players.map(player => ({ player, club, value: playerValue(player), salary: playerSalary(player), status: lineup.includes(player.id) ? 'Titular' as const : 'Reserva' as const, watched: career.management?.watchlist.includes(player.id) ?? false }));
+    const financialClub = base.find(item => item.id === club.id)!;
+    const lineup = autoLineup(financialClub);
+    return club.players.map(player => {
+      const financialPlayer = financialClub.players.find(item => item.id === player.id)!;
+      return { player, club, value: playerValue(financialPlayer), salary: playerSalary(financialPlayer), status: lineup.includes(player.id) ? 'Titular' as const : 'Reserva' as const, watched: career.management?.watchlist.includes(player.id) ?? false };
+    });
   });
 }
 export function clubFinance(career: DetailedCareer, clubId: string) {
@@ -52,10 +74,11 @@ export function clubFinance(career: DetailedCareer, clubId: string) {
   const initialPayroll = original.players.reduce((sum, player) => sum + playerSalary(player), 0);
   const initialCash = original.players.reduce((sum, player) => sum + playerValue(player), 0) * .2;
   const cash = Math.round(initialCash) + (career.management?.transfers ?? []).reduce((sum, t) => sum + (t.to === clubId ? -t.amount : t.from === clubId ? t.amount : 0), 0);
-  const wageBill = currentClubs(career).find(club => club.id === clubId)!.players.reduce((sum, player) => sum + playerSalary(player), 0);
+  const wageBill = baseClubs(career).find(club => club.id === clubId)!.players.reduce((sum, player) => sum + playerSalary(player), 0);
   return { cash, wageBill, wageLimit: Math.round(initialPayroll * 1.3) };
 }
 export function transferPreview(career: DetailedCareer, playerId: string): TransferPreview {
+  career = financialCareer(career);
   const entry = marketPlayers(career).find(row => row.player.id === playerId);
   if (!entry) throw new Error('Jogador não encontrado.');
   const { player, club } = entry, ownId = career.origin.managedClubId;

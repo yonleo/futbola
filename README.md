@@ -18,6 +18,12 @@ Novas ativações do motor detalhado usam `events-1`: posse, progressão, criaç
 
 Consulte `docs/motor-eventos-setores.md` para contratos, compatibilidade e transporte compacto sem perda dos eventos no save. A bateria final de 28 cenários/5.600 simulações está em [Relatório de calibração](docs/relatorio-calibracao-events-1.md), incluindo números, método e limites do balanço.
 
+## Atributos individuais, energia e evolução
+
+No motor detalhado, **Ativar atributos individuais** pede confirmação e muda somente as próximas partidas para `attributes-1`. São18 atributos universais, overall derivado por posição, pressão/criação/finalização por atributos de quem executa, consumo físico por ações, recuperação e treino por rodada. Elenco oferece ficha completa, avaliações posicionais e seis focos de treino; savesv2/v3 conservam origem e modelos anteriores sem migração silenciosa. Geração e fórmulas são provisórias, não avaliações reais dos atletas. Não há nova temporada jogável.
+
+Contratos, compatibilidade e limites: [Atributos, energia e evolução](docs/atributos-energia-evolucao.md). Experimento reproduzível: `node --import tsx scripts/experiment-attributes.ts`; rótulos de atletas são perfis sintéticos, não medições do futebol real.
+
 ## Gestão v3 — competições e mercado
 
 Na aba Mercado, **Ativar gestão** pede confirmação e habilita observação e compras, com finanças provisórias identificadas como simulação. O save v3 preserva a origem e o histórico de cada transferência; v1/v2 continuam aceitos. Não há migração automática, vendas, empréstimos ou agentes livres inventados. Em Campeonatos & Ligas há classificação completa/forma, rodadas, líderes e ficha de clube. O seletor está preparado para competições carregadas; a base atual oferece somente uma Liga de teste. Faixas de classificação são ilustrativas, sem acesso/rebaixamento.

@@ -6,6 +6,8 @@ export interface Attributes { passing: number; finishing: number; defending: num
 export interface Player {
   id: string; clubId: string; name: string; position: Position; side: 'L' | 'R' | 'B'; age: number;
   country: string; potential: number; sourceStarter: boolean; traits: string[]; overall: number; attributes: Attributes;
+  // Camada individual versionada; atributos históricos permanecem congelados.
+  individualAttributes?: import('./attributes').PlayerAttributes;
 }
 export interface Club {
   id: string; name: string; country: string; state: string; sourceLevel: number; reputation: number;

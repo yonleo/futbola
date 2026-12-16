@@ -1,3 +1,5 @@
+import { playerOverall } from '../domain/attributes';
+import IndividualAttributes from '../components/detailed/IndividualAttributes';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Career, Club, DetailedCareer, Player, Position } from '../domain/types';
 import { POSITIONS } from '../domain/types';
@@ -58,6 +60,7 @@ function transferBlock(preview: TransferPreview, ownPlayer: boolean, active: boo
 }
 
 export default function MarketScreen({ career, detailed, active = false, onActivate, onWatchlist, onTransfer }: MarketScreenProps) {
+  const overallValue = (player: Player) => detailed?.simulationModel === 'attributes-1' ? playerOverall(player) : player.overall;
   const [search, setSearch] = useState('');
   const [position, setPosition] = useState<Position | ''>('');
   const [ageRange, setAgeRange] = useState('');
@@ -85,7 +88,7 @@ export default function MarketScreen({ career, detailed, active = false, onActiv
       && (!clubId || club.id === clubId)
       && (!query || normalize(player.name).includes(query))
       && player.age >= age.min && player.age <= age.max
-      && player.overall >= overall.min && player.overall < overall.max
+      && overallValue(player) >= overall.min && overallValue(player) < overall.max
       && (status === '' || (status === 'Observados' ? row.watched : status !== 'Livre' && row.status === status))
       && (!managed || maxValue === '' || (row.value !== null && row.value <= Number(maxValue)))
       && (!managed || maxSalary === '' || (row.salary !== null && row.salary <= Number(maxSalary)));
@@ -199,7 +202,7 @@ export default function MarketScreen({ career, detailed, active = false, onActiv
             { key: 'position', label: 'Posição', value: row => POSITIONS[row.player.position] },
             { key: 'age', label: 'Idade', numeric: true, value: row => row.player.age },
             { key: 'club', label: 'Clube', value: row => row.club.name, render: row => <ClubName club={row.club} /> },
-            { key: 'overall', label: 'Overall', numeric: true, value: row => row.player.overall, render: row => <span title="Força gerada para a simulação, não uma avaliação real.">{number.format(row.player.overall)}</span> },
+            { key: 'overall', label: 'Overall', numeric: true, value: row => overallValue(row.player), render: row => <span title="Força gerada para a simulação, não uma avaliação real.">{number.format(overallValue(row.player))}</span> },
             { key: 'value', label: 'Valor', numeric: true, value: row => row.value ?? -1, render: row => formatMoney(row.value) },
             { key: 'salary', label: 'Salário', numeric: true, value: row => row.salary ?? -1, render: row => formatMoney(row.salary) },
             { key: 'status', label: 'Status', value: row => row.status },
@@ -224,12 +227,13 @@ export default function MarketScreen({ career, detailed, active = false, onActiv
           <dl className="market-facts">
             <dt>Posição</dt><dd>{POSITIONS[selected.player.position]}</dd>
             <dt>Idade</dt><dd>{selected.player.age} anos</dd>
-            <dt>Overall simulado</dt><dd>{number.format(selected.player.overall)}</dd>
+            <dt>Overall simulado</dt><dd>{number.format(overallValue(selected.player))}</dd>
             <dt>Potencial da fonte</dt><dd>{number.format(selected.player.potential)}</dd>
             <dt>Status</dt><dd>{selected.status}</dd>
             <dt>Valor simulado</dt><dd>{formatMoney(selected.value)}</dd>
             <dt>Salário simulado</dt><dd>{formatMoney(selected.salary)}</dd>
           </dl>
+          {detailed?.simulationModel === 'attributes-1' && <IndividualAttributes player={selected.player} detailed={detailed} />}
           {managed && <button type="button" className="market-sheet-watch" aria-pressed={selected.watched} onClick={() => observe(selected.player.id)} aria-label={`${selected.watched ? 'Deixar de observar' : 'Observar'} ${selected.player.name}`}>{selected.watched ? 'Deixar de observar' : 'Observar jogador'}</button>}
           {ownPlayer && <p className="market-help">Atleta do seu clube. Não é possível negociá-lo aqui.</p>}
           {preview && <>

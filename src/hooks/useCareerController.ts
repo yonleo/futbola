@@ -3,16 +3,17 @@ import { advanceRound, createCareer, validateLineup } from '../domain/game';
 import { startRoundSession, advanceRoundMinute, finishRoundSession, commitRoundSession, type RoundSession } from '../domain/round';
 import { decodeCareerSave, encodeCareerSave } from '../domain/save';
 import { upgradeManagement, toggleWatchlist, finalizeTransfer } from '../domain/management';
-import { migrateCareer, prepareNextRound, startRound, pauseRound, resumeRound, stepMinute, finishRound, commitRound, decideRound } from '../domain/roundSimulator';
+import { activateIndividualAttributes, setTrainingFocus, migrateCareer, prepareNextRound, startRound, pauseRound, resumeRound, stepMinute, finishRound, commitRound, decideRound } from '../domain/roundSimulator';
 import { careerView } from '../domain/careerView';
 import type { DetailedCareer, DetailedRound, MatchCommand } from '../domain/detailedTypes';
+import type { TrainingFocus } from '../domain/development';
 import type { Tactics } from '../domain/tactics';
 import type { Career, Dataset } from '../domain/types';
 import type { View } from '../components/layout/NavBar';
 
 interface State { career: Career | null; detailed: DetailedCareer | null; session: RoundSession | null; detailedSession: DetailedRound | null; lastRound: DetailedRound | null; speed: '1' | '2' | '4' | 'turbo'; paused: boolean; dirty: boolean; busy: boolean; status: string; error: string }
 type Action = { type: 'replace'; career: Career | DetailedCareer; imported: boolean } | { type: 'change'; career: Career } |
-  { type: 'watch'; id: string } | { type: 'transfer'; id: string; amount: number } | { type: 'management' } | { type: 'speed'; speed: State['speed'] } | { type: 'tactics'; tactics: Tactics } | { type: 'decision'; command: MatchCommand } |
+  { type: 'attributes' } | { type: 'training'; focus: TrainingFocus } | { type: 'watch'; id: string } | { type: 'transfer'; id: string; amount: number } | { type: 'management' } | { type: 'speed'; speed: State['speed'] } | { type: 'tactics'; tactics: Tactics } | { type: 'decision'; command: MatchCommand } |
   { type: 'new' | 'migrate' | 'quick' | 'startLive' | 'tick' | 'step' | 'pause' | 'resume' | 'finish' | 'saved' } |
   { type: 'busy'; value: boolean } | { type: 'error'; error: unknown };
 const initial: State = { career: null, detailed: null, session: null, detailedSession: null, lastRound: null, speed: '1', paused: true, dirty: false, busy: false, status: '', error: '' };
@@ -49,6 +50,16 @@ function reducer(state: State, action: Action): State {
         if (!state.career || active(state) || state.busy) return state;
         const detailed = upgradeManagement(state.detailed ?? prepareNextRound(migrateCareer(state.career)));
         return { ...state, detailed, career: careerView(detailed), dirty: true, error: '', status: 'Gestão ativada. Os próximos arquivos usam save v3.' };
+      }
+      case 'attributes': {
+        if (!state.detailed || active(state) || state.busy) return state;
+        const detailed = activateIndividualAttributes(state.detailed);
+        return { ...state, detailed, career: careerView(detailed), dirty: true, error: '', status: 'Atributos individuais ativados. Próximas partidas usam attributes-1; histórico preservado.' };
+      }
+      case 'training': {
+        if (!state.detailed || active(state) || state.busy) return state;
+        const detailed = setTrainingFocus(state.detailed, action.focus);
+        return { ...state, detailed, dirty: true, error: '', status: 'Foco de treino atualizado para a próxima rodada.' };
       }
       case 'watch': {
         if (!state.detailed || state.busy) return state;
@@ -184,6 +195,8 @@ export function useCareerController(dataset: Dataset) {
   return { ...state, active: isActive, view, setView, gamesRound, setGamesRound, headingRef, fileInput, club,
     lineupError: state.career && club ? validateLineup(club, state.career.lineup) || suspensionError : null,
     start, migrate, newCareer, save, load,
+    activateAttributes: () => { if (state.detailed && state.detailed.simulationModel !== 'attributes-1' && !isActive && !state.busy && window.confirm('Ativar atributos individuais (attributes-1)? As próximas partidas terão energia e evolução por jogador. O histórico e a origem serão preservados, sem retorno automático ao modelo anterior. Exporte um backup antes, se desejar.')) dispatch({ type: 'attributes' }); },
+    changeTrainingFocus: (focus: TrainingFocus) => dispatch({ type: 'training', focus }),
     activateManagement: () => { if (!isActive && !state.busy && window.confirm('Ativar gestão com economia simulada provisória e motor detalhado? Os próximos saves serão v3, sem conversão de volta. Exporte um backup antes, se desejar.')) dispatch({ type: 'management' }); },
     watchPlayer: (id: string) => dispatch({ type: 'watch', id }),
     transferPlayer: (id: string, amount: number) => dispatch({ type: 'transfer', id, amount }),

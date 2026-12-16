@@ -104,6 +104,8 @@ Primeiro incremento aprovado e implementado em 15/12/2026: extração do motor e
 
 Incremento detailed-1 autorizado em 15/12/2026: domínio puro com táticas/estilos, formações, substituições/IA, energia, cartões, acréscimos, estatísticas e momentum, notas individuais e fechamento de rodada. Implementação versionada paralela e migração explícita preservam mvp-1. Interface ainda não migrou para esse motor. Coeficientes, recuperação e disciplina são hipóteses documentadas, não regulamento/calibração final. Ver [motor-detalhado.md](motor-detalhado.md).
 
+Incremento autorizado em16/12/2026:18 atributos individuais universais, overall ponderado por função, influência em ações táticas, energia e evolução por treino/minutos/idade. Modelo `attributes-1` opt-in preserva `events-1`/legacy/mvp-1 e origem; evolução integrada no fechamento de rodada, API agregada de desenvolvimento de temporada sem criar novo calendário jogável. Fórmulas, limites e validação em [atributos-energia-evolucao.md](atributos-energia-evolucao.md). Dados gerados são simulação, não avaliações oficiais.
+
 ### Fase 4 — Carreira e condição
 Adicionar fadiga, recuperação, lesões, suspensões, moral e transição de temporada. Introduzir evolução persistente de porte/reputação e expectativas, sem redefinir clubes após troca de treinador. Critério: várias temporadas sem estados inconsistentes e continuidade do patrimônio ao deixar um clube.
 
