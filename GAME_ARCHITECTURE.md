@@ -659,13 +659,15 @@ Projeções são leitura por convenção, não deep clones garantidos nem árvor
 
 ## 12. Interface e controlador
 
+Revisão visual em 17/12/2026, base `795d3ea`: somente composição React/CSS e testes UI, sem mudança em `src/domain/`, controlador, RNG, commits de partida ou envelopes v1–v4. Verificações finais desta revisão são registradas em PROGRESSO.md; evidências anteriores abaixo são históricas.
+
 ### 12.1 Composição e estado canônico
 
 [App.tsx](src/App.tsx) carrega e valida os pacotes locais antes de montar a carreira; só então instancia [useCareerController](src/hooks/useCareerController.ts) e compõe moldura/telas. Não há router por URL, provider remoto ou recuperação automática de carreira no bootstrap.
 
 O controlador usa reducer com `career`, `detailed`, `calendar`, `calendarAdvancing`, sessões clássica/detalhada, `lastRound`, velocidade, pausa, dirty, busy, status e erro. Quando calendário está ativo, **`calendar` é canônico**, detailed permanece null no estado e os componentes recebem projeções. Nos formatos anteriores, quando detalhado está ativo, **`detailed` é canônico** e `careerView` fornece `career` projetada para o treinador solo. `displayDetailed` adapta tática/foco do managerState para controles antigos e nunca é exportado. No moderno, setters explícitos alteram managerState, não a origem. Alterar escalação por tela comum chama setter do treinador moderno (ou copia lineup no legado), nunca sobrescreve origem com a projeção.
 
-`active` significa existir sessão, **inclusive pausada**, ou estar avançando o calendário. O avanço visual usa ticks de40ms que chamam um redutor diário; pausa ao encontrar jogo humano/decisão/fim. Não é timer esportivo nem relógio de parede. Sessão, RNG, timer, pausa, velocidade e snapshot final pertencem ao controlador, não à tela Rodada. Navegar entre abas não reinicia partida. Erro de domínio preserva estado pré-ação, pausa e apresenta mensagem central; não aplica metade do commit.
+`active` significa existir sessão, **inclusive pausada**, ou estar avançando o calendário. O avanço visual usa ticks de40ms que chamam um redutor diário; pausa ao encontrar jogo humano/decisão/fim. Não é timer esportivo nem relógio de parede. Sessão, RNG, timer, pausa, velocidade e snapshot final pertencem ao controlador, não à tela Rodada. A UI moderna retira completamente a moldura e a navegação de gestão durante a sessão, inclusive pausada; estado/timer continuam no controlador. Erro de domínio preserva estado pré-ação, pausa e apresenta mensagem central; não aplica metade do commit.
 
 O timer dispara um tick por intervalo: 1000ms (1x),500ms (2x),250ms (4x),125ms (8x). Não há catch-up de tempo de parede nem promessa de cadência exata sob throttling do navegador. Rápido executa sincronamente na main thread, sem Web Worker; a velocidade não entra no cálculo esportivo.
 
@@ -675,7 +677,7 @@ O timer dispara um tick por intervalo: 1000ms (1x),500ms (2x),250ms (4x),125ms (
 |---|---|
 | [ClubPickerScreen](src/screens/ClubPickerScreen.tsx) | Busca de clubes sem acentos, seleção por radio, força simulada e criação da carreira |
 | [DashboardScreen](src/screens/DashboardScreen.tsx) | Estádio/capacidade, próximos confrontos, último resultado e acesso ao elenco; resumo do jogo continua usando componente clássico |
-| [SquadTacticsScreen](src/screens/SquadTacticsScreen.tsx) | Onze slots, autoescalação, três posturas clássicas ou controles detalhados, energia/suspensão reais, ficha individual e foco de treino quando ativados |
+| [SquadTacticsScreen](src/screens/SquadTacticsScreen.tsx) | Elenco ordenável com múltiplas expansões simultâneas, energia/atributos reais, campo de onze slots conforme formação e banco derivado da escalação; autoescalação, controles táticos, ficha completa e treino preservados |
 | [LiveRoundScreen](src/screens/LiveRoundScreen.tsx) | Rodada clássica, placares simultâneos, pausa/passo/finalização, resumo de gols/chutes; sem central detalhada |
 | [DetailedLiveRoundScreen](src/screens/DetailedLiveRoundScreen.tsx) | Central com placar/relógio, velocidades, campo, técnico, estatísticas, feed, momentum, tabela projetada e pós-jogo |
 | [CalendarCompetitionsScreen](src/screens/CalendarCompetitionsScreen.tsx) | v4 seletor de liga/copa, tabela, chaveamento, datas/resultados, pênaltis, detalhes e aba Histórico de Temporadas |
@@ -683,9 +685,9 @@ O timer dispara um tick por intervalo: 1000ms (1x),500ms (2x),250ms (4x),125ms (
 | [CompetitionsScreen](src/screens/CompetitionsScreen.tsx) | Classificação, rodadas/resultados, artilharia/líderes e ficha de clube; só competições carregadas |
 | [MarketScreen](src/screens/MarketScreen.tsx) | Filtros/ordenação/ficha, ativação de gestão, observação e compra; sem venda/empréstimo |
 
-Navegação real: Clube, Elenco & Tática, Rodada, Campeonatos & Ligas, Mercado. O pacote padrão contém uma competição; a tela deriva visões por competição das listas modernas e filtra clubes/fixtures/estatísticas. Ligas disjuntas carregadas podem ser consultadas. Não é editor/download de ligas. CalendarCompetitionsScreen oferece seletor, tabela de liga, chave/fases de copa e resultados com pênaltis separados; clubes podem ter partidas em vários torneios conforme o pacote. Consultas anteriores/líderes/ficha de clube permanecem no caminho v1/v2/v3.
+Navegação real: Clube, Elenco & Tática, Campeonatos & Ligas, Mercado e Finanças. Não existe aba Rodada/Ao Vivo: a ação contextual do topo abre o dia de jogo dedicado. Finanças reutiliza projeções/ledger do componente Mercado, com apresentação separada; não cria economia nova. O pacote padrão contém uma competição; a tela deriva visões por competição das listas modernas e filtra clubes/fixtures/estatísticas. Ligas disjuntas carregadas podem ser consultadas. Não é editor/download de ligas. CalendarCompetitionsScreen oferece seletor, tabela de liga, chave/fases de copa e resultados com pênaltis separados; clubes podem ter partidas em vários torneios conforme o pacote. Consultas anteriores/líderes/ficha de clube permanecem no caminho v1/v2/v3.
 
-No encerramento v4 o painel persistente mostra Avançar para Temporada ANO+1, com confirmação explícita; limpa lastRound ao virar e retorna ao clube. Leva pendente permanece visível e decisões ficam bloqueadas durante sessão/avanço. Dispensar pede confirmação. Sem CSS novo/redesign; filtros/telas antigas não foram reestruturados.
+No encerramento v4 o painel persistente mostra Avançar para Temporada ANO+1, com confirmação explícita; limpa lastRound ao virar e retorna ao clube. Leva pendente permanece visível e decisões ficam bloqueadas durante sessão/avanço. Dispensar pede confirmação. Leva da Base recebe as superfícies e controles do tema compartilhado; comandos Promover/Dispensar permanecem os mesmos.
 
 ### 12.3 Ciclo de vida das telas
 
@@ -719,8 +721,8 @@ Mercado exibe saldo,folha,reputação/capacidade dinâmicas e tabela do ledger c
 
 | Operação | Durante sessão ativa/pausada |
 |---|---|
-| Consultar abas, resultados, mercado | Permitido |
-| Observar jogador (gestão ativa) | Permitido; não invalida fingerprint |
+| Consultar abas, resultados, mercado | Sem acesso pela UI dedicada durante jogo; domínio/controlador preservados |
+| Observar jogador (gestão ativa) | Sem acesso pela UI dedicada durante jogo |
 | Salvar/carregar/nova carreira | Bloqueado |
 | Alterar escalação/tática de pré-jogo/foco | Bloqueado |
 | Ativar motor/atributos/gestão | Bloqueado |
@@ -737,9 +739,13 @@ Mercado exibe saldo,folha,reputação/capacidade dinâmicas e tabela do ledger c
 - [ClubQuickView](src/components/ClubQuickView.tsx): ficha não modal de clube/elenco, não tela financeira.
 - [MatchDetails](src/components/MatchDetails.tsx): resumo clássico, inclusive no último jogo do Dashboard detalhado projetado.
 
-[style.css](src/style.css) importa [retro90s.css](src/styles/retro90s.css); [market.css](src/styles/market.css) complementa Mercado. Tahoma/fontes locais, cinza/verde/navy, números tabulares, bevel por bordas sem sombras; central responsiva e tabelas com scroll interno. CSS contém overrides posteriores: ler regra efetiva, não só a primeira ocorrência de uma classe. Standalone tem CSS próprio e outra composição; não atribuir o visual retrô inteiro ao HTML mínimo.
+[style.css](src/style.css) conserva entrada dos estilos de compatibilidade; [theme.css](src/styles/theme.css), importado por App, define a apresentação moderna. `retro90s.css`/`market.css` ficam na camada CSS `legacy`, evitando dependência da ordem de importação para prioridades do tema. Fontes locais Segoe UI/Arial, superfícies grafite/neutras ou claras, bordas sem sombras, sidebar estreita e divisão elenco/campo de aproximadamente52/48 no desktop; empilhamento e rolagem própria em375px. Standalone conserva CSS e composição próprios.
 
-Há skip-link, labels/fieldsets, foco visível, status/alertas, cabeçalhos ordenáveis, listas textuais do campo, progress de energia, alternativas tabulares e reduced-motion. Isso não equivale a auditoria WCAG ou teste com leitor de tela. Sem seletor de tema escuro funcional nesta base. Startup com pacote inválido mostra erro amigável/retry sem montar carreira parcialmente.
+Tema escuro padrão e claro com alternador direto no topo; somente preferência visual `futbola-theme` em localStorage, com fallback se indisponível, nunca save/autosave. [clubTheme](src/utils/clubTheme.ts) calcula luminância/contraste para texto, borda e acento em branco/amarelo/preto e demais cores. Pacote atual não contém cores explícitas: identidade deriva por amostragem do PNG local do escudo, com fallback neutro; não é alegação de cor oficial. Nenhuma URL externa é requisitada pelo utilitário. Variáveis `--club-primary`/`--club-secondary`, texto e acento derivados ficam na moldura/campo, não tingem tabelas de dados. Sem reputação/diretoria/torcida fictícias, estrelas de status inventadas ou contratos individuais inexistentes.
+
+Dia de jogo ocupa tela própria sem sidebar/arquivos/mercado/elenco/finanças; decisões humanas existentes continuam nos componentes ao vivo. Após fechar todos os jogos da sessão, resumo dedicado mostra placares finais, Ver Classificação no próprio contexto e Voltar ao Menu Principal; snapshot final continua só em memória. Não há novo commit/replay/persistência parcial.
+
+Há skip-link, labels/fieldsets, foco visível, status/alertas, cabeçalhos ordenáveis, listas textuais do campo, progress de energia, alternativas tabulares e reduced-motion. Isso não equivale a auditoria WCAG ou teste com leitor de tela. Startup com pacote inválido mostra erro amigável/retry sem montar carreira parcialmente.
 
 ## 13. Fluxos integrados
 

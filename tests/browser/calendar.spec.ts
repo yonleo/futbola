@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { openLineup, returnFromSummary } from './legacyCareer';
 import { calendarDataset } from '../helpers/calendarDataset';
 
 async function save(page: Page) {
@@ -16,7 +17,7 @@ async function start(page: Page) {
 }
 async function advance(page: Page) {
   await page.getByRole('button', { name: 'Avançar Calendário', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Jogar partidas da data', exact: true })).toBeVisible({ timeout: 30000 });
+  await expect(page.getByRole('button', { name: 'Jogar rodada', exact: true })).toBeVisible({ timeout: 30000 });
 }
 test('calendário: nova carreira, dias visuais, pausa na partida, relógio e save v4', async ({ page }) => {
   test.setTimeout(120000);
@@ -33,13 +34,14 @@ test('calendário: nova carreira, dias visuais, pausa na partida, relógio e sav
   expect(kickoff.currentDate > initial.currentDate).toBe(true);
   expect(kickoff.transitions.filter((t: any) => t.type === 'advanceDay').length).toBeGreaterThan(0);
   const time = new Date('2026-12-16T12:00:00Z'); await page.clock.install({ time }); await page.clock.pauseAt(new Date(time.getTime() + 1000));
-  await page.getByRole('button', { name: 'Jogar partidas da data', exact: true }).click();
-  await expect(page.locator('.mini-score .clock')).toHaveText('00′');
-  await page.clock.runFor(1000); await expect(page.locator('.mini-score .clock')).toHaveText('01′');
+  await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
+  await expect(page.locator('.score-timer strong')).toHaveText('00′');
+  await page.clock.runFor(1000); await expect(page.locator('.score-timer strong')).toHaveText('01′');
   await page.getByRole('button', { name: 'Pausar', exact: true }).click();
-  await page.clock.runFor(2000); await expect(page.locator('.mini-score .clock')).toHaveText('01′');
-  await expect(page.getByRole('button', { name: 'Salvar', exact: true })).toBeDisabled();
+  await page.clock.runFor(2000); await expect(page.locator('.score-timer strong')).toHaveText('01′');
+  await expect(page.getByRole('button', { name: 'Salvar', exact: true })).toHaveCount(0);
   page.once('dialog', d => d.accept()); await page.getByRole('button', { name: 'Simular Restante', exact: true }).click();
+  await returnFromSummary(page);
   await expect(page.getByRole('button', { name: 'Salvar', exact: true })).toBeEnabled();
   const played = await save(page);
   expect(played.currentDate).toBe(kickoff.currentDate);
@@ -47,6 +49,8 @@ test('calendário: nova carreira, dias visuais, pausa na partida, relógio e sav
   expect(played.management.economy.ledger.filter((e: any) => e.type === 'ticket')).toHaveLength(10);
   expect(played.management.economy.ledger.filter((e: any) => e.type === 'wages')).toHaveLength(0);
   await page.getByRole('button', { name: 'Mercado', exact: true }).click();
+  await expect(page.locator('.finance-ledger')).toBeHidden();
+  await page.getByRole('button', { name: 'Finanças', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Gestão e extrato financeiro', exact: true })).toBeVisible();
   await expect(page.locator('.finance-ledger')).toContainText('Bilheteria');
   await page.setViewportSize({ width: 375, height: 812 });
@@ -76,6 +80,7 @@ test('calendário: duas divisões e copa carregadas, fases e recuperação entre
   const second = await save(page);
   expect(second.currentDate > first.currentDate).toBe(true);
   await page.getByRole('button', { name: 'Elenco & Tática', exact: true }).click();
+  await openLineup(page);
   await expect(page.getByText('Suspensões para o próximo torneio:', { exact: false })).toBeVisible();
   expect(await page.locator('[role=alert]').count()).toBe(0);
 });
@@ -89,7 +94,7 @@ test('calendário: botão do Corinthians avança de janeiro até Corinthians x S
   await expect(page.locator('.topbar time')).toHaveText('01/01/2027');
   await expect(page.getByRole('region', { name: 'Próximo jogo', exact: true })).toContainText('Corinthians');
   await page.getByRole('button', { name: 'Avançar Calendário', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Jogar partidas da data', exact: true })).toBeVisible({ timeout: 30000 });
+  await expect(page.getByRole('button', { name: 'Jogar rodada', exact: true })).toBeVisible({ timeout: 30000 });
   await expect(page.locator('.topbar time')).toHaveText('17/01/2027');
   await expect(page.getByRole('region', { name: 'Próximo jogo', exact: true })).toContainText('0 dias restantes');
   expect(await page.locator('[role=alert]').count()).toBe(0);

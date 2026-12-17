@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loadLegacyCareer } from './legacyCareer';
+import { loadLegacyCareer, openLineup, expectMatchdayShell, returnFromSummary } from './legacyCareer';
 async function save(page: Page) {
   const pending = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Salvar', exact: true }).click();
@@ -27,11 +27,20 @@ test('attributes: ativação explícita, ficha 18 atributos, treino, pausa e ret
   expect(await save(page)).toEqual(old);
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Ativar atributos individuais', exact: true }).click();
+  await openLineup(page);
   await expect(page.locator('#training-focus')).toBeVisible();
   await page.locator('#training-focus').selectOption('passing');
-  await page.locator('button[aria-controls=squad-player-sheet]').first().click();
-  await expect(page.locator('#squad-player-sheet tbody tr')).toHaveCount(18);
-  await expect(page.locator('#squad-player-sheet')).toContainText('Overall derivado');
+  const expand = page.getByRole('button', { name: /^Expandir detalhes de / });
+  const firstName = (await expand.first().getAttribute('aria-label'))!.replace('Expandir detalhes de ', '');
+  await page.getByRole('button', { name: `Expandir detalhes de ${firstName}`, exact: true }).click();
+  const sheet = page.getByRole('region', { name: `Detalhes de ${firstName}`, exact: true });
+  await sheet.getByText('Ficha completa', { exact: true }).click();
+  await expect(sheet.locator('tbody tr')).toHaveCount(18);
+  await expect(sheet).toContainText('Overall derivado');
+  const nextName = (await expand.first().getAttribute('aria-label'))!.replace('Expandir detalhes de ', '');
+  await page.getByRole('button', { name: `Expandir detalhes de ${nextName}`, exact: true }).click();
+  await expect(page.locator('.player-expansion:visible')).toHaveCount(2);
+  await expect(sheet).toBeVisible();
   await page.setViewportSize({ width: 375, height: 812 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: test.info().outputPath('attributes-375.png'), fullPage: true });
@@ -45,12 +54,11 @@ test('attributes: ativação explícita, ficha 18 atributos, treino, pausa e ret
   await load(page, initial);
   await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
   await page.getByRole('button', { name: 'Pausar', exact: true }).click();
-  await page.getByRole('button', { name: 'Elenco & Tática', exact: true }).click();
-  await expect(page.locator('#training-focus')).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Salvar', exact: true })).toBeDisabled();
-  await page.getByRole('button', { name: 'Voltar à rodada ao vivo', exact: true }).click();
+  await expectMatchdayShell(page);
+  await expect(page.locator('#training-focus')).toHaveCount(0);
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Simular Restante', exact: true }).click();
+  await returnFromSummary(page);
   expect(await save(page)).toEqual(quick);
   await load(page, quick); expect(await save(page)).toEqual(quick);
   const invalid = structuredClone(quick);

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { openLineup, expectMatchdayShell, returnFromSummary } from './legacyCareer';
 import { readFileSync } from 'node:fs';
 import { createModernCareer } from '../../src/domain/roundSimulator';
 import { validateDataPackage } from '../../src/domain/dataset';
@@ -18,6 +19,7 @@ async function start(page: Page) {
   // Preserve the prior multi-club-1 browser contract through an explicit real import.
   const career = createModernCareer(historicalModernData, historicalModernData.clubs[0].id, 12345);
   await page.locator('input[type=file]').setInputFiles({ name: 'multi-club-v3.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(career)) });
+  await openLineup(page);
   await expect(page.locator('#training-focus')).toBeVisible();
 }
 
@@ -43,8 +45,8 @@ test('arquitetura: nova carreira detalhada, relógio 1x–8x, pausa, finanças e
   await page.clock.install({ time: frozenTime });
   await page.clock.pauseAt(new Date(frozenTime.getTime() + 1000));
   await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
-  await expect(page.locator('.mini-score')).toBeVisible();
-  const minute = () => page.locator('.mini-score .clock');
+  await expect(page.locator('.match-scoreboard')).toBeVisible();
+  const minute = () => page.locator('.score-timer strong');
   await expect(minute()).toHaveText('00′');
   await page.clock.runFor(999); await expect(minute()).toHaveText('00′');
   await page.clock.runFor(1); await expect(minute()).toHaveText('01′');
@@ -59,20 +61,22 @@ test('arquitetura: nova carreira detalhada, relógio 1x–8x, pausa, finanças e
   await page.clock.runFor(1); await expect(minute()).toHaveText('04′');
   await page.getByRole('button', { name: 'Pausar', exact: true }).click();
   await page.clock.runFor(2000); await expect(minute()).toHaveText('04′');
-  await expect(page.getByRole('button', { name: 'Salvar', exact: true })).toBeDisabled();
-  await page.getByRole('button', { name: 'Elenco & Tática', exact: true }).click();
-  await expect(page.locator('#training-focus')).toBeDisabled();
-  await page.getByRole('button', { name: 'Voltar à rodada ao vivo', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Salvar', exact: true })).toHaveCount(0);
+  await expectMatchdayShell(page);
+  await expect(page.locator('#training-focus')).toHaveCount(0);
   await page.getByRole('button', { name: 'Avançar minuto', exact: true }).click();
   await expect(minute()).toHaveText('05′');
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Simular Restante', exact: true }).click();
+  await returnFromSummary(page);
   await expect(page.locator('.brand')).toContainText('Rodada 2 de 38');
   const completed = await download(page);
   expect(completed.round).toBe(2);
   expect(completed.management.economy.ledger.filter((entry: any) => entry.type === 'ticket')).toHaveLength(10);
   expect(completed.management.economy.ledger.filter((entry: any) => entry.type === 'wages')).toHaveLength(20);
   await page.getByRole('button', { name: 'Mercado', exact: true }).click();
+  await expect(page.locator('.finance-ledger')).toBeHidden();
+  await page.getByRole('button', { name: 'Finanças', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Gestão e extrato financeiro', exact: true })).toBeVisible();
   await expect(page.locator('.finance-ledger')).toContainText('Folha salarial');
   await page.setViewportSize({ width: 375, height: 812 });

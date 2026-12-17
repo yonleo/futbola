@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loadLegacyCareer } from './legacyCareer';
+import { loadLegacyCareer, expectMatchdayShell, returnFromSummary } from './legacyCareer';
 async function download(page: Page) {
   const pending = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Salvar', exact: true }).click();
@@ -21,7 +21,7 @@ async function migrate(page: Page) {
   await page.getByRole('button', { name: 'Ativar motor detalhado', exact: true }).click();
   await expect(page.locator('#pregame-style')).toBeVisible();
 }
-test('detailed: migração explícita, decisões, cinco trocas, pausa entre abas e save v2', async ({ page }) => {
+test('detailed: migração explícita, decisões, cinco trocas, pausa fullscreen e save v2', async ({ page }) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   await start(page);
   const classic = await download(page);
@@ -35,7 +35,7 @@ test('detailed: migração explícita, decisões, cinco trocas, pausa entre abas
   expect(initial.schemaVersion).toBe(2); expect(initial.origin).toEqual(classic);
   await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
   await page.getByRole('button', { name: 'Pausar', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Salvar', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Salvar', exact: true })).toHaveCount(0);
   const decisions = page.locator('.live-decisions');
   await decisions.getByLabel('Mentalidade', { exact: true }).selectOption('ultraAttacking');
   await decisions.getByLabel('Estilo de jogo', { exact: true }).selectOption('counter');
@@ -51,13 +51,10 @@ test('detailed: migração explícita, decisões, cinco trocas, pausa entre abas
     await expect(decisions.getByRole('status')).toContainText(`${i + 1}/5`);
   }
   await expect(decisions.getByRole('button', { name: 'Confirmar substituição', exact: true })).toBeDisabled();
-  const clock = await page.locator('.mini-score .clock').innerText();
-  await page.getByRole('button', { name: 'Mercado', exact: true }).click();
+  const clock = await page.locator('.score-timer strong').innerText();
+  await expectMatchdayShell(page);
   await page.waitForTimeout(800);
-  await expect(page.locator('.mini-score .clock')).toHaveText(clock);
-  await page.getByRole('button', { name: 'Elenco & Tática', exact: true }).click();
-  await expect(page.locator('#pregame-style')).toBeDisabled();
-  await page.getByRole('button', { name: 'Voltar à rodada ao vivo', exact: true }).click();
+  await expect(page.locator('.score-timer strong')).toHaveText(clock);
   await page.getByRole('button', { name: 'Avançar minuto', exact: true }).click();
   await expect(page.locator('.momentum-minute input')).toBeVisible();
   await page.locator('.momentum-minute input').focus(); await page.keyboard.press('ArrowLeft');
@@ -66,6 +63,7 @@ test('detailed: migração explícita, decisões, cinco trocas, pausa entre abas
   await page.screenshot({ path: test.info().outputPath('detailed-live-mobile.png'), fullPage: true });
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Simular Restante', exact: true }).click();
+  await returnFromSummary(page);
   await expect(page.locator('.brand')).toContainText('Rodada 2 de 38');
   const result = await download(page);
   const ownFixture = result.origin.fixtures.find((fixture: any) => fixture.round === 1 && [fixture.homeId, fixture.awayId].includes(result.origin.managedClubId));
@@ -89,12 +87,13 @@ test('detailed: 101 mudanças táticas no mesmo minuto preservam download e reto
   await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
   await page.getByRole('button', { name: 'Pausar', exact: true }).click();
   await page.getByRole('button', { name: 'Avançar minuto', exact: true }).click();
-  const clock = await page.locator('.mini-score .clock').innerText();
+  const clock = await page.locator('.score-timer strong').innerText();
   const mentality = page.locator('.live-decisions').getByLabel('Mentalidade', { exact: true });
   for (let index = 0; index < 101; index++) await mentality.selectOption(index % 2 ? 'defensive' : 'attacking');
-  await expect(page.locator('.mini-score .clock')).toHaveText(clock);
+  await expect(page.locator('.score-timer strong')).toHaveText(clock);
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Simular Restante', exact: true }).click();
+  await returnFromSummary(page);
   const saved = await download(page);
   const minute = Number(clock.replace('′', ''));
   const fixture = saved.origin.fixtures.find((fixture: any) => fixture.round === 1 && [fixture.homeId, fixture.awayId].includes(saved.origin.managedClubId));
@@ -116,6 +115,7 @@ test('detailed: rodada rápida e ao vivo sem decisões geram o mesmo save e arqu
   await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Simular Restante', exact: true }).click();
+  await returnFromSummary(page);
   expect(await download(page)).toEqual(quick);
   await page.locator('input[type=file]').setInputFiles({ name: 'invalid.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...quick, lineup: ['bad'] })) });
   await expect(page.getByRole('alert')).toBeVisible();

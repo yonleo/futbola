@@ -30,3 +30,29 @@ export async function loadLegacyCareer(page: Page, options: { clubName?: string;
   await expect(page.getByRole('button', { name: 'Ativar motor detalhado', exact: true })).toBeVisible();
   return career;
 }
+
+// Lineup and training controls deliberately live in a collapsed disclosure.
+export async function openLineup(page: Page): Promise<void> {
+  const controls = page.locator('details.squad-lineup-controls');
+  if (await controls.getAttribute('open') === null) await controls.locator('summary').click();
+  await expect(controls).toHaveAttribute('open', '');
+}
+
+export async function expectMatchdayShell(page: Page): Promise<void> {
+  await expect(page.locator('.matchday-shell')).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Telas da carreira' })).toHaveCount(0);
+  await expect(page.locator('.topbar')).toHaveCount(0);
+  await expect(page.locator('input[type=file]')).toHaveCount(0);
+  for (const name of ['Salvar', 'Carregar', 'Nova carreira']) {
+    await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
+  }
+}
+
+export async function returnFromSummary(page: Page): Promise<void> {
+  await expect(page.getByRole('heading', { name: 'Resumo Final da Rodada', exact: true })).toBeVisible();
+  await expectMatchdayShell(page);
+  await expect(page.getByRole('button', { name: 'Ver Classificação', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Voltar ao Menu Principal', exact: true }).click();
+  await expect(page.locator('.matchday-shell')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Salvar', exact: true })).toBeEnabled();
+}

@@ -63,6 +63,6 @@ test('temporadas: virada explícita, base, histórico e save continuam na tempor
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: test.info().outputPath('season-history-375.png'), fullPage: true });
   await page.getByRole('button', { name: 'Avançar Calendário', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Jogar partidas da data', exact: true })).toBeVisible({ timeout: 30000 });
+  await expect(page.getByRole('button', { name: 'Jogar rodada', exact: true })).toBeVisible({ timeout: 30000 });
   expect(errors).toEqual([]);
 });

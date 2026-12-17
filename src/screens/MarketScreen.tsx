@@ -62,7 +62,7 @@ function transferBlock(preview: TransferPreview, ownPlayer: boolean, active: boo
   return null;
 }
 
-export default function MarketScreen({ calendar, career, detailed, active = false, onActivate, onWatchlist, onTransfer }: MarketScreenProps) {
+export default function MarketScreen({ calendar, career, detailed, active = false, onActivate, onWatchlist, onTransfer, financeOnly = false }: MarketScreenProps & { financeOnly?: boolean }) {
   const overallValue = (player: Player) => detailed?.simulationModel === 'attributes-1' ? playerOverall(player) : player.overall;
   const [search, setSearch] = useState('');
   const [position, setPosition] = useState<Position | ''>('');
@@ -146,7 +146,7 @@ export default function MarketScreen({ calendar, career, detailed, active = fals
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Não foi possível finalizar a transferência.'); }
   }
 
-  return <RetroPanel title="Mercado" className="market-screen">
+  return <RetroPanel title={financeOnly ? 'Finanças' : 'Mercado'} className="market-screen">
     <div className="market-notice">
       <p><strong>Economia simulada provisória.</strong> A fonte não informa valores de mercado, salários ou agentes livres. As finanças da gestão são simulações, não dados reais.</p>
       {!managed && <button type="button" onClick={onActivate}>Ativar gestão</button>}

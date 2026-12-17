@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loadLegacyCareer } from './legacyCareer';
+import { loadLegacyCareer, expectMatchdayShell, returnFromSummary } from './legacyCareer';
 import fs from 'node:fs';
 import { createCareer } from '../../src/domain/game';
 import { migrateCareer } from '../../src/domain/roundSimulator';
@@ -17,28 +17,32 @@ async function load(page: Page, career: object) {
   await page.locator('input[type=file]').setInputFiles({ name: 'gestao.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(career)) });
   await expect(page.locator('.status-strip .status')).toHaveText('Carreira carregada.');
 }
-test('gestão: observação na pausa, contratação após apito e save v3 com histórico', async ({ page }) => {
+test('gestão: observação pré-jogo e gestão inacessível na pausa, contratação após apito e save v3 com histórico', async ({ page }) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   const original = upgradeManagement(migrateCareer(createCareer(data, data.clubs[0].id, 12345)));
   const target = marketPlayers(original).find(row => transferPreview(original, row.player.id).reason === null)!;
   await page.goto('/'); await load(page, original);
-  await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
-  await page.getByRole('button', { name: 'Pausar', exact: true }).click();
-  const clock = await page.locator('.mini-score .clock').innerText();
   await page.getByRole('button', { name: 'Mercado', exact: true }).click();
   await page.getByLabel('Pesquisar jogador', { exact: true }).fill(target.player.name);
   await page.locator('.market-player-name').filter({ hasText: target.player.name }).first().click();
   await page.locator('.market-sheet-watch').click();
   await expect(page.locator('.market-sheet-watch')).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('button', { name: 'Finalizar contratação' })).toBeDisabled();
-  await expect(page.locator('#market-transfer-note')).toContainText('apito final');
-  await expect(page.locator('.mini-score .clock')).toHaveText(clock);
-  await page.getByRole('button', { name: 'Voltar à rodada ao vivo', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Finalizar contratação' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
+  await page.getByRole('button', { name: 'Pausar', exact: true }).click();
+  await expectMatchdayShell(page);
+  await expect(page.getByRole('button', { name: 'Finalizar contratação' })).toHaveCount(0);
+  const clock = await page.locator('.score-timer strong').innerText();
+  await page.waitForTimeout(800);
+  await expect(page.locator('.score-timer strong')).toHaveText(clock);
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Simular Restante', exact: true }).click();
+  await returnFromSummary(page);
   await expect(page.locator('.brand')).toContainText('Rodada 2');
   await page.getByRole('button', { name: 'Mercado', exact: true }).click();
-  await expect(page.getByLabel('Pesquisar jogador', { exact: true })).toHaveValue(target.player.name);
+  await page.getByLabel('Pesquisar jogador', { exact: true }).fill(target.player.name);
+  await page.locator('.market-player-name').filter({ hasText: target.player.name }).first().click();
+  await expect(page.locator('.market-sheet-watch')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', { name: 'Finalizar contratação' })).toBeEnabled();
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Finalizar contratação' }).click();
@@ -74,7 +78,7 @@ test('gestão: ativação explícita, competição real, ficha por teclado e mob
     await page.getByRole('button', { name: tab, exact: true }).click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
-  for (const tab of ['Clube', 'Elenco & Tática', 'Rodada', 'Campeonatos & Ligas', 'Mercado']) {
+  for (const tab of ['Clube', 'Elenco & Tática', 'Campeonatos & Ligas', 'Mercado', 'Finanças']) {
     await page.getByRole('navigation', { name: 'Telas da carreira' }).getByRole('button', { name: tab, exact: true }).click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }

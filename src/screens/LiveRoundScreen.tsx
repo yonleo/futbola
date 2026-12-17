@@ -1,4 +1,5 @@
-import { validateLineup } from '../domain/game';
+import { useState } from 'react';
+import { standings } from '../domain/game';
 import type { RoundSession } from '../domain/round';
 import type { Career, Fixture } from '../domain/types';
 import { ClubName } from '../components/ClubName';
@@ -6,7 +7,7 @@ import { MatchDetails } from '../components/MatchDetails';
 import RetroPanel from '../components/layout/RetroPanel';
 import RetroTable from '../components/layout/RetroTable';
 
-export default function LiveRoundScreen({ career, session, paused, onStart, onPause, onResume, onStep, onFinish }: {
+export default function LiveRoundScreen({ career, session, paused, onPause, onResume, onStep, onFinish, onClub }: {
   career: Career;
   session: RoundSession | null;
   paused: boolean;
@@ -15,22 +16,15 @@ export default function LiveRoundScreen({ career, session, paused, onStart, onPa
   onResume: () => void;
   onStep: () => void;
   onFinish: () => void;
+  onClub: () => void;
 }) {
+  const [showTable, setShowTable] = useState(false);
   const clubs = new Map(career.clubs.map(club => [club.id, club]));
   const isOwn = (fixture: Fixture) => fixture.homeId === career.managedClubId || fixture.awayId === career.managedClubId;
-  const remaining = career.fixtures.filter(fixture => !fixture.result);
-  const nextRound = remaining.length ? Math.min(...remaining.map(fixture => fixture.round)) : null;
-  const nextMatch = remaining.find(fixture => fixture.round === nextRound && isOwn(fixture));
-  const club = clubs.get(career.managedClubId);
-  const lineupError = club ? validateLineup(club, career.lineup) : 'Clube da carreira não encontrado.';
-  if (!session) return <RetroPanel title="Rodada ao vivo" className="live-round-screen">
-    {nextRound === null ? <p className="muted">A temporada foi encerrada. Consulte os resultados em Competições.</p> : <>
-      <p className="muted">Rodada {nextRound}</p>
-      {nextMatch ? <MatchDetails career={career} fixture={nextMatch} /> : <p>Seu clube folga nesta rodada. Você pode acompanhar as outras partidas da liga.</p>}
-      <p className="live-help">Acompanhe minuto a minuto, pause ou finalize a rodada. Para simular direto, use Jogar rodada na barra da carreira.</p>
-      <button type="button" className="primary" disabled={!!lineupError} onClick={onStart}>Iniciar ao vivo</button>
-      {lineupError && <p className="error">Corrija a escalação: {lineupError}</p>}
-    </>}
+  if (!session) return <RetroPanel title="Resumo Final da Rodada" className="post-round-summary">
+    <ul className="final-score-list">{career.fixtures.filter(f => f.round === career.round - 1 && f.result).map(f => <li key={f.id}>{clubs.get(f.homeId)?.name} <strong>{f.result!.homeGoals} × {f.result!.awayGoals}</strong> {clubs.get(f.awayId)?.name}</li>)}</ul>
+    <div className="screen-actions"><button onClick={() => setShowTable(v => !v)}>Ver Classificação</button><button className="primary" onClick={onClub}>Voltar ao Menu Principal</button></div>
+    {showTable && <RetroTable caption="Classificação atualizada" rows={standings(career)} rowKey={row => row.clubId} columns={[{key:'name',label:'Clube',value:row=>row.name},{key:'points',label:'Pontos',value:row=>row.points}]} />}
   </RetroPanel>;
 
   // Partial results stay in presentation only; never mutate Career or expose a partial save.

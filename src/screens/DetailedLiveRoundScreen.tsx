@@ -19,6 +19,7 @@ export default function DetailedLiveRoundScreen({ career, detailed, session, las
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tab, setTab] = useState<'match' | 'round'>('match');
   const [outgoing, setOutgoing] = useState<string | null>(null);
+  const [showTable, setShowTable] = useState(false);
   const round = session ?? lastRound;
   const own = round?.matches.find(item => [item.state.home.id, item.state.away.id].includes(career.managedClubId));
   const selected = round?.matches.find(item => item.fixtureId === selectedId) ?? own ?? round?.matches[0];
@@ -33,15 +34,17 @@ export default function DetailedLiveRoundScreen({ career, detailed, session, las
   const result = match?.result ?? (last ? detailed.results[last.id] : undefined);
   const ratings = match ? [match.home, match.away].flatMap(team => Object.values(team.players).map(player => ({ id: player.player.id, name: player.player.name, team: name(team.id), rating: player.enteredAt === null ? null : player.rating })))
     : Object.entries(result?.ratings ?? {}).map(([id, rating]) => ({ id, name: playerName(id), team: name(career.clubs.find(club => club.players.some(player => player.id === id))!.id), rating }));
-  const postGame = <RetroPanel title="Resumo da rodada" className="post-round-summary">
+  const postGame = <RetroPanel title="Resumo Final da Rodada" className="post-round-summary">
     {result?.mvp && <p className="match-mvp"><strong>MVP:</strong> {playerName(result.mvp.playerId)} · nota {result.mvp.rating.toFixed(1)}</p>}
-    <div className="screen-actions"><button type="button" className="primary" onClick={onClub}>Voltar ao Clube</button>{canStart && <button type="button" onClick={() => {setTab('match');onStart();}} disabled={!!lineupError}>Acompanhar próxima rodada</button>}</div>
+    <div className="screen-actions"><button type="button" className="primary" onClick={onClub}>Voltar ao Menu Principal</button>{canStart && <button type="button" onClick={() => {setTab('match');onStart();}} disabled={!!lineupError}>Acompanhar próxima rodada</button>}</div>
     <details open><summary>Notas de todos os jogadores</summary><h3>Notas dos jogadores</h3><RetroTable caption="Notas finais; quem não jogou aparece sem nota" rows={ratings} rowKey={row => row.id} className="final-ratings" columns={[
       { key: 'name', label: 'Jogador', value: row => row.name }, { key: 'team', label: 'Clube', value: row => row.team },
       { key: 'rating', label: 'Nota', numeric: true, value: row => row.rating ?? -1, render: row => row.rating === null ? 'Não jogou' : row.rating.toFixed(1) },
     ]} /></details>
-    <details><summary>Placares finais da rodada</summary><ul className="final-score-list">{finals.map(fixture => <li key={fixture.id}>{name(fixture.homeId)} <strong className="numeric">{fixture.result!.homeGoals} × {fixture.result!.awayGoals}</strong> {name(fixture.awayId)}</li>)}</ul></details>
+    <details open><summary>Placares finais da rodada</summary><ul className="final-score-list">{finals.map(fixture => <li key={fixture.id}>{name(fixture.homeId)} <strong className="numeric">{fixture.result!.homeGoals} × {fixture.result!.awayGoals}</strong> {name(fixture.awayId)}</li>)}</ul></details>
   </RetroPanel>;
+
+  if (closed && round && match) return <div className="live-round-center">{postGame}<button type="button" onClick={() => setShowTable(value => !value)}>Ver Classificação</button>{showTable && <RoundOverview career={career} round={round} onSelect={() => {}} />}</div>;
 
   if (!round || !match) return <div className="live-round-center"><RetroPanel title="Rodada ao vivo">
     {canStart ? <><p>Campo, decisões e classificação ao vivo no motor detalhado.</p><button type="button" className="primary" onClick={onStart} disabled={!!lineupError}>Iniciar ao vivo</button>{lineupError && <p className="error">{lineupError}</p>}</> : <p>{calendarDate ? 'Avance o calendário pelo painel do clube até a próxima data de jogo.' : 'Temporada encerrada.'}</p>}
@@ -71,6 +74,6 @@ export default function DetailedLiveRoundScreen({ career, detailed, session, las
       {closed && postGame}
     </>}
     {tab === 'round' && session && own && <details id="coach-panel" className="round-coach" open><summary>Comandos do técnico</summary><LiveDecisions match={own.state} managedClubId={career.managedClubId} onDecision={onDecision} disabled={own.state.status === 'finished'} /></details>}
-    {closed && tab === 'round' && <button type="button" className="primary" onClick={onClub}>Voltar ao Clube</button>}
+    {closed && tab === 'round' && <button type="button" className="primary" onClick={onClub}>Voltar ao Menu Principal</button>}
   </div>;
 }

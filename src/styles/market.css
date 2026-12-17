@@ -1,3 +1,4 @@
+@layer legacy {
 /* Mercado: gabinete prata, cabeçalhos marinho e dados em Tahoma. */
 .management-finances { margin: 12px 0; padding: 10px; border: 1px solid #8d9a9e; min-width: 0; }
 .management-finances .club-facts { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 8px 0; }
@@ -410,4 +411,6 @@
   .market-screen .table-scroll {
     max-height: 440px;
   }
+}
+
 }
