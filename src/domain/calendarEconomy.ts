@@ -3,6 +3,7 @@ import type { CalendarCareer, CalendarActor } from './calendarTypes';
 import type { Club } from './types';
 import { playerSalary, playerValue } from './management';
 import { leagueStandings } from './competitions';
+import { calendarCompetitions, calendarFinancialPlayers } from './calendar';
 
 export interface CalendarLedgerEntry {
   id: string;
@@ -73,7 +74,7 @@ export function calendarEntry(c: CalendarCareer, e: Omit<CalendarLedgerEntry, 'd
 export function closeCalendarMonth(c: CalendarCareer, clubs: Club[]): void {
   const month = c.currentDate.slice(0, 7);
   for (const club of clubs) {
-    const base = new Map(c.origin.clubs.flatMap(x => x.players.map(p => [p.id, p] as const)));
+    const base = calendarFinancialPlayers(c);
     calendarEntry(c, {
       id: `wages:${month}:${club.id}`,
       clubId: club.id,
@@ -86,7 +87,7 @@ export function closeCalendarMonth(c: CalendarCareer, clubs: Club[]): void {
 export function calendarMatchEconomy(c: CalendarCareer, fixtureIds: string[], previousResults: CalendarCareer['results']): void {
   const economy = c.management.economy;
   for (const id of fixtureIds) {
-    const f = c.fixtures.find(x => x.id === id)!, r = c.results[id], comp = c.origin.competitions.find(x => x.id === f.competitionId)!;
+    const f = c.fixtures.find(x => x.id === id)!, r = c.results[id], comp = calendarCompetitions(c).find(x => x.id === f.competitionId)!;
     const table = comp.format === 'cup' ? [] : leagueStandings(comp, c.fixtures, previousResults), row = table.find(x => x.clubId === f.homeId), rank = table.findIndex(x => x.clubId === f.homeId), s = economy.clubs[f.homeId];
     const campaign = row?.played ? row.points / (row.played * 3) : .5, position = row?.played ? (table.length - 1 - rank) / Math.max(1, table.length - 1) : .5;
     const occupancy = Math.min(1, .35 + .035 * s.reputation + .2 * (campaign + position) / 2);
@@ -116,13 +117,14 @@ export function calendarMatchEconomy(c: CalendarCareer, fixtureIds: string[], pr
 }
 
 export function calendarCompetitionPrizes(c: CalendarCareer): void {
+  const qualified = (id: string) => c.seasonState ? `s${c.seasonYear}:${id}` : id;
   for (const state of c.competitionStates) {
-    const comp = c.origin.competitions.find(x => x.id === state.competitionId)!;
+    const comp = calendarCompetitions(c).find(x => x.id === state.competitionId)!;
     if (comp.format === 'cup')
       for (const tie of state.ties) {
-        if (tie.winnerId && tie.fixtureIds.length && comp.cup?.advancePrize && !c.management.economy.ledger.some(e => e.id === `advance:${tie.id}`))
+        if (tie.winnerId && tie.fixtureIds.length && comp.cup?.advancePrize && !c.management.economy.ledger.some(e => e.id === qualified(`advance:${tie.id}`)))
           calendarEntry(c, {
-            id: `advance:${tie.id}`,
+            id: qualified(`advance:${tie.id}`),
             clubId: tie.winnerId,
             type: 'prize',
             competitionId: comp.id,
@@ -132,9 +134,9 @@ export function calendarCompetitionPrizes(c: CalendarCareer): void {
     if (!state.completed)
       continue;
     if (comp.format === 'cup') {
-      if (state.championId && comp.cup?.titlePrize && !c.management.economy.ledger.some(e => e.id === `title:${comp.id}`))
+      if (state.championId && comp.cup?.titlePrize && !c.management.economy.ledger.some(e => e.id === qualified(`title:${comp.id}`)))
         calendarEntry(c, {
-          id: `title:${comp.id}`,
+          id: qualified(`title:${comp.id}`),
           clubId: state.championId,
           type: 'prize',
           competitionId: comp.id,
@@ -144,9 +146,9 @@ export function calendarCompetitionPrizes(c: CalendarCareer): void {
     else
       leagueStandings(comp, c.fixtures, c.results).forEach((row, index) => {
         const amount = comp.prizeByPosition?.[index] ?? (comp.prizeByPosition ? undefined : Math.round((comp.clubIds.length - index) * 100000 * (1 + c.management.economy.clubs[row.clubId].reputation) / comp.tier));
-        if (amount !== undefined && !c.management.economy.ledger.some(e => e.id === `prize:${comp.id}:${row.clubId}`))
+        if (amount !== undefined && !c.management.economy.ledger.some(e => e.id === qualified(`prize:${comp.id}:${row.clubId}`)))
           calendarEntry(c, {
-            id: `prize:${comp.id}:${row.clubId}`,
+            id: qualified(`prize:${comp.id}:${row.clubId}`),
             clubId: row.clubId,
             type: 'prize',
             competitionId: comp.id,

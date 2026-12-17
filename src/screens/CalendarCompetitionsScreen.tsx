@@ -3,15 +3,19 @@ import type { CalendarCareer } from '../domain/calendarTypes';
 import type { CalendarFixture } from '../domain/competitionTypes';
 import type { Career, Standing } from '../domain/types';
 import { leagueStandings } from '../domain/competitions';
+import { calendarCompetitions } from '../domain/calendar';
+import { seasonHistory } from '../domain/seasonTransition';
 import RetroPanel from '../components/layout/RetroPanel';
 import RetroTable from '../components/layout/RetroTable';
 import DetailedMatchDetails from '../components/detailed/DetailedMatchDetails';
 
 const dateLabel = (date: string) => date.split('-').reverse().join('/');
 export default function CalendarCompetitionsScreen({ calendar, career }: { calendar: CalendarCareer; career: Career }) {
-  const [competitionId, setCompetitionId] = useState(calendar.origin.competitions[0].id);
+  const competitions = calendarCompetitions(calendar);
+  const [tab, setTab] = useState<'current' | 'history'>('current');
+  const [competitionId, setCompetitionId] = useState(competitions[0].id);
   const [selectedId, setSelectedId] = useState('');
-  const competition = calendar.origin.competitions.find(item => item.id === competitionId) ?? calendar.origin.competitions[0];
+  const competition = competitions.find(item => item.id === competitionId) ?? competitions[0];
   const state = calendar.competitionStates.find(item => item.competitionId === competition.id);
   const fixtures = calendar.fixtures.filter(item => item.competitionId === competition.id);
   const clubs = new Map(calendar.origin.clubs.map(club => [club.id, club.name]));
@@ -22,9 +26,29 @@ export default function CalendarCompetitionsScreen({ calendar, career }: { calen
     return result ? `${result.homeGoals} × ${result.awayGoals}${result.shootout ? ` (pênaltis ${result.shootout.homeGoals} × ${result.shootout.awayGoals})` : ''}` : 'A jogar';
   };
   return <div className="competitions-screen">
+    <nav className="sub-nav" aria-label="Consultar temporadas">
+      <button type="button" aria-pressed={tab === 'current'} onClick={() => setTab('current')}>Temporada atual</button>
+      <button type="button" aria-pressed={tab === 'history'} onClick={() => setTab('history')}>Histórico de Temporadas</button>
+    </nav>
+    {tab === 'history' ? <RetroPanel title="Histórico de Temporadas">
+      {seasonHistory(calendar).length ? seasonHistory(calendar).map(entry => <section key={entry.year} aria-label={`Temporada ${entry.year}`}>
+        <h3>Temporada {entry.year}</h3>
+        {entry.competitions.map(item => <details key={item.competitionId}>
+          <summary>{item.name} · Campeão: {clubs.get(item.championId) ?? item.championId}</summary>
+          {item.runnerUpId && <p>Finalista: {clubs.get(item.runnerUpId) ?? item.runnerUpId}</p>}
+          {item.table && <RetroTable<Standing> caption={`Tabela final de ${item.name} em ${entry.year}`} rows={item.table} rowKey={row => row.clubId} columns={[
+            { key: 'name', label: 'Clube', value: row => clubs.get(row.clubId) ?? row.name },
+            { key: 'points', label: 'P', numeric: true, value: row => row.points },
+            { key: 'played', label: 'J', numeric: true, value: row => row.played },
+            { key: 'wins', label: 'V', numeric: true, value: row => row.wins },
+            { key: 'difference', label: 'SG', numeric: true, value: row => row.goalsFor - row.goalsAgainst },
+          ]} />}
+        </details>)}
+      </section>) : <p>Nenhuma temporada arquivada. O histórico é registrado ao avançar para a próxima temporada.</p>}
+    </RetroPanel> : <>
     <div className="competition-picker filter-field"><label htmlFor="calendar-competition-picker">Competição</label>
       <select id="calendar-competition-picker" value={competition.id} onChange={event => { setCompetitionId(event.target.value); setSelectedId(''); }}>
-        {calendar.origin.competitions.map(item => <option key={item.id} value={item.id}>{item.name} · {item.format === 'cup' ? 'Copa' : 'Liga'} · {item.season}</option>)}
+        {competitions.map(item => <option key={item.id} value={item.id}>{item.name} · {item.format === 'cup' ? 'Copa' : 'Liga'} · {item.season}</option>)}
       </select>
     </div>
     {state?.completed && <p role="status">Competição concluída · Campeão: {clubs.get(state.championId ?? '') ?? '—'}</p>}
@@ -49,7 +73,7 @@ export default function CalendarCompetitionsScreen({ calendar, career }: { calen
         { key: 'losses', label: 'D', numeric: true, value: row => row.losses },
         { key: 'difference', label: 'SG', numeric: true, value: row => row.goalsFor - row.goalsAgainst },
       ]} />
-      <p className="table-help">Acesso e rebaixamento são metadados; a virada de temporada não está implementada.</p>
+      <p className="table-help">Acesso e rebaixamento são aplicados na virada, entre divisões compatíveis da mesma pirâmide.</p>
     </RetroPanel>}
     <RetroPanel title="Agenda e resultados"><RetroTable<CalendarFixture> caption={`Partidas de ${competition.name}`} rows={fixtures} rowKey={fixture => fixture.id} className="games-table" columns={[
       { key: 'date', label: 'Data', value: fixture => fixture.date, render: fixture => dateLabel(fixture.date) },
@@ -59,5 +83,6 @@ export default function CalendarCompetitionsScreen({ calendar, career }: { calen
       { key: 'away', label: 'Visitante', value: fixture => clubs.get(fixture.awayId) ?? fixture.awayId },
     ]} /></RetroPanel>
     {selected && result && <DetailedMatchDetails career={career} result={result} homeId={selected.homeId} awayId={selected.awayId} />}
+    </>}
   </div>;
 }

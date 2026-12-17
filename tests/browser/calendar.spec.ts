@@ -79,3 +79,19 @@ test('calendário: duas divisões e copa carregadas, fases e recuperação entre
   await expect(page.getByText('Suspensões para o próximo torneio:', { exact: false })).toBeVisible();
   expect(await page.locator('[role=alert]').count()).toBe(0);
 });
+
+test('calendário: botão do Corinthians avança de janeiro até Corinthians x Santos', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/');
+  await page.locator('input[value="bra:corinthians"]').check();
+  await page.getByRole('button', { name: 'Iniciar carreira', exact: true }).click();
+  await expect(page.locator('.topbar time')).toHaveText('01/01/2027');
+  await expect(page.getByRole('region', { name: 'Próximo jogo', exact: true })).toContainText('Corinthians');
+  await page.getByRole('button', { name: 'Avançar Calendário', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Jogar partidas da data', exact: true })).toBeVisible({ timeout: 30000 });
+  await expect(page.locator('.topbar time')).toHaveText('17/01/2027');
+  await expect(page.getByRole('region', { name: 'Próximo jogo', exact: true })).toContainText('0 dias restantes');
+  expect(await page.locator('[role=alert]').count()).toBe(0);
+  expect(errors).toEqual([]);
+});

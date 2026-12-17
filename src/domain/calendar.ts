@@ -25,8 +25,10 @@ function manager(c: CalendarCareer, actor: CalendarActor) {
     throw new Error('Treinador não autorizado.');
   return m;
 }
-function append(c: CalendarCareer, t: CalendarTransition): CalendarCareer {
-  if (c.transitions.length >= 20000)
+export function appendCalendarTransition(c: CalendarCareer, t: CalendarTransition): CalendarCareer {
+  let seasonStart = c.transitions.length - 1;
+  while (seasonStart >= 0 && c.transitions[seasonStart].type !== 'nextSeason') seasonStart--;
+  if (c.transitions.length - seasonStart - 1 >= 20000)
     throw new Error('Limite de transições atingido.');
   c.transitions.push(structuredClone(t));
   return c;
@@ -166,15 +168,26 @@ export function createCalendarCareer(dataset: Dataset | ModernDataset, clubId: s
   };
 }
 
+export const calendarBaseClubs = (c: CalendarCareer) => c.seasonState?.baseClubs ?? c.origin.clubs;
+export const calendarCompetitions = (c: CalendarCareer) => c.seasonState?.competitions ?? c.origin.competitions;
+export const calendarOptions = (c: CalendarCareer) => c.seasonState?.options ?? c.origin.options;
+export const calendarFinancialPlayers = (c: CalendarCareer): Map<string, Player> => new Map([
+  ...c.origin.clubs.flatMap(x => x.players.map(p => [p.id, p] as const)),
+  ...Object.entries(c.seasonState?.financialPlayers ?? {})
+]);
+
 export function calendarCurrentClubs(c: CalendarCareer, cutoff?: {
   date: string;
   sequence?: number;
 }): Club[] {
-  const clubs = c.origin.clubs.map(x => ({
+  if (cutoff && cutoff.date < c.seasonStartDate)
+    throw new Error('Consulte o histórico compacto para temporadas anteriores.');
+  const clubs = calendarBaseClubs(c).map(x => ({
     ...x,
     players: [...x.players]
   }));
   for (const t of c.management.transfers) {
+    if (t.date < c.seasonStartDate) continue;
     if (cutoff && (t.date > cutoff.date || t.date === cutoff.date && t.sequence > (cutoff.sequence ?? Number.MAX_SAFE_INTEGER)))
       continue;
     const from = clubs.find(x => x.id === t.from)!, to = clubs.find(x => x.id === t.to)!, index = from.players.findIndex(p => p.id === t.playerId);
@@ -208,7 +221,7 @@ export function calendarNextFixture(c: CalendarCareer, clubId = c.humanManagers[
 }
 
 export function calendarPauseReason(c: CalendarCareer): CalendarPauseReason | null {
-  const event = c.origin.options.events.find(e => e.date <= c.currentDate && e.requiresDecision && !c.acknowledgedEvents.includes(e.id));
+  const event = calendarOptions(c).events.find(e => e.date <= c.currentDate && e.requiresDecision && !c.acknowledgedEvents.includes(e.id));
   if (event)
     return {
       type: 'decision',
@@ -378,7 +391,7 @@ export function commitCalendarMatchday(c: CalendarCareer, round: CalendarMatchda
   for (const match of verified.matches) {
     const f = c.fixtures.find(f => f.id === match.fixtureId)!, r = structuredClone(match.state.result);
     next.results[f.id] = r;
-    const comp = c.origin.competitions.find(x => x.id === f.competitionId)!;
+    const comp = calendarCompetitions(c).find(x => x.id === f.competitionId)!;
     if (comp.format === 'cup') {
       const tie = c.competitionStates.flatMap(s => s.ties).find(t => t.id === f.tieId)!;
       const others = tie.fixtureIds.filter(id => id !== f.id);
@@ -418,7 +431,7 @@ export function commitCalendarMatchday(c: CalendarCareer, round: CalendarMatchda
   const plan = advanceCompetitions({
     fixtures: next.fixtures,
     states: Object.fromEntries(next.competitionStates.map(s => [s.competitionId, s]))
-  }, next.origin.competitions, next.results, next.seasonYear, next.seasonStartDate, next.seasonEndDate, next.origin.seed);
+  }, calendarCompetitions(next), next.results, next.seasonYear, next.seasonStartDate, next.seasonEndDate, next.origin.seed);
   next.fixtures = plan.fixtures;
   next.competitionStates = Object.values(plan.states);
   if (next.fixtures.some(f => !next.results[f.id] && f.date <= next.currentDate))
@@ -439,7 +452,7 @@ export function commitCalendarMatchday(c: CalendarCareer, round: CalendarMatchda
       t.appearances++;
     }
   next.management.ratingTotals = totals;
-  return append(next, {
+  return appendCalendarTransition(next, {
     type: 'matchday',
     decisions
   });
@@ -479,7 +492,7 @@ export function advanceDay(c: CalendarCareer): CalendarCareer {
       development(next, p, 0, 6, true);
     }
   next.currentDate = tomorrow;
-  return append(next, {
+  return appendCalendarTransition(next, {
     type: 'advanceDay'
   });
 }
@@ -500,7 +513,7 @@ export function setCalendarLineup(c: CalendarCareer, actor: CalendarActor, lineu
     throw new Error(error);
   const next = structuredClone(c);
   next.managerStates[m.id].lineup = [...lineup];
-  return append(next, {
+  return appendCalendarTransition(next, {
     type: 'lineup',
     actor,
     lineup
@@ -510,7 +523,7 @@ export function setCalendarLineup(c: CalendarCareer, actor: CalendarActor, lineu
 export function setCalendarTactics(c: CalendarCareer, actor: CalendarActor, tactics: CalendarCareer['managerStates'][string]['tactics']): CalendarCareer {
   const m = manager(c, actor), valid = validateTactics(tactics), next = structuredClone(c);
   next.managerStates[m.id].tactics = valid;
-  return append(next, {
+  return appendCalendarTransition(next, {
     type: 'tactics',
     actor,
     tactics: valid
@@ -523,7 +536,7 @@ export function setCalendarFocus(c: CalendarCareer, actor: CalendarActor, focus:
     throw new Error('Foco inválido.');
   const next = structuredClone(c);
   next.managerStates[m.id].trainingFocus = focus;
-  return append(next, {
+  return appendCalendarTransition(next, {
     type: 'focus',
     actor,
     focus
@@ -537,7 +550,7 @@ export function acknowledgeCalendarEvent(c: CalendarCareer, actor: CalendarActor
     throw new Error('Evento não está pendente.');
   const next = structuredClone(c);
   next.acknowledgedEvents.push(eventId);
-  return append(next, {
+  return appendCalendarTransition(next, {
     type: 'ack',
     actor,
     eventId
@@ -546,7 +559,7 @@ export function acknowledgeCalendarEvent(c: CalendarCareer, actor: CalendarActor
 
 export function calendarClubFinance(c: CalendarCareer, clubId: string) {
   const original = c.origin.clubs.find(x => x.id === clubId)!;
-  const base = new Map(c.origin.clubs.flatMap(x => x.players.map(p => [p.id, p] as const)));
+  const base = calendarFinancialPlayers(c);
   return {
     cash: calendarCash(c, clubId),
     wageBill: calendarCurrentClubs(c).find(x => x.id === clubId)!.players.reduce((s, p) => s + playerSalary(base.get(p.id)!), 0),
@@ -555,7 +568,7 @@ export function calendarClubFinance(c: CalendarCareer, clubId: string) {
 }
 
 export function calendarMarketPlayers(c: CalendarCareer) {
-  const base = new Map(c.origin.clubs.flatMap(x => x.players.map(p => [p.id, p] as const)));
+  const base = calendarFinancialPlayers(c);
   return calendarCurrentClubs(c).flatMap(club => {
     const financial = {
       ...club,
@@ -579,7 +592,7 @@ export function calendarTransferPreview(c: CalendarCareer, playerId: string, act
   const m = manager(c, actor), entry = calendarMarketPlayers(c).find(x => x.player.id === playerId);
   if (!entry)
     throw new Error('Jogador inexistente.');
-  const own = calendarMarketPlayers(c).filter(x => x.club.id === m.clubId), base = new Map(c.origin.clubs.flatMap(x => x.players.map(p => [p.id, p] as const))), playerInterest = base.get(playerId)!.overall <= own.reduce((s, p) => s + base.get(p.player.id)!.overall, 0) / own.length + 12;
+  const own = calendarMarketPlayers(c).filter(x => x.club.id === m.clubId), base = calendarFinancialPlayers(c), playerInterest = base.get(playerId)!.overall <= own.reduce((s, p) => s + base.get(p.player.id)!.overall, 0) / own.length + 12;
   let clubInterest = entry.club.id !== m.clubId;
   try {
     autoLineup({
@@ -590,7 +603,7 @@ export function calendarTransferPreview(c: CalendarCareer, playerId: string, act
   catch {
     clubInterest = false;
   }
-  const finance = calendarClubFinance(c, m.clubId), askingPrice = Math.round(entry.value * (entry.status === 'Titular' ? 1.25 : 1.05)), open = c.origin.options.transferWindows.some(w => w.start <= c.currentDate && c.currentDate <= w.end), humanSeller = c.humanManagers.some(m => m.clubId === entry.club.id);
+  const finance = calendarClubFinance(c, m.clubId), askingPrice = Math.round(entry.value * (entry.status === 'Titular' ? 1.25 : 1.05)), open = calendarOptions(c).transferWindows.some(w => w.start <= c.currentDate && c.currentDate <= w.end), humanSeller = c.humanManagers.some(m => m.clubId === entry.club.id);
   const reason = !open ? 'Janela de transferências fechada.' : entry.club.id === m.clubId ? 'O jogador já pertence ao seu clube.' : humanSeller ? 'Negociação bilateral não implementada.' : !playerInterest ? 'O jogador não tem interesse.' : !clubInterest ? 'O vendedor não pode liberar o jogador.' : finance.cash < askingPrice ? 'Caixa insuficiente.' : finance.wageBill + entry.salary > finance.wageLimit ? 'Limite de folha excedido.' : null;
   return {
     ...finance,
@@ -630,7 +643,7 @@ export function finalizeCalendarTransfer(c: CalendarCareer, playerId: string, am
       managerId: m.id,
       amount: calendarMoney(value)
     });
-  return append(next, {
+  return appendCalendarTransition(next, {
     type: 'transfer',
     actor,
     playerId,
@@ -650,7 +663,7 @@ export function updateCalendarCapacity(c: CalendarCareer, actor: CalendarActor, 
   manager(c, actor);
   const next = structuredClone(c);
   setCalendarCapacityState(next, actor, capacity);
-  return append(next, {
+  return appendCalendarTransition(next, {
     type: 'capacity',
     actor,
     capacity
@@ -674,7 +687,7 @@ export function addCalendarManager(c: CalendarCareer, person: import('./types').
     },
     trainingFocus: 'balanced'
   };
-  return append(next, {
+  return appendCalendarTransition(next, {
     type: 'addManager',
     manager: person
   });
@@ -699,12 +712,12 @@ export function calendarEvents(c: CalendarCareer): CalendarEvent[] {
     requiresDecision: false
   }, {
     id: 'preseason:end',
-    date: c.origin.options.preseasonEndDate,
+    date: calendarOptions(c).preseasonEndDate,
     type: 'preseason',
     label: 'Fim da pré-temporada',
     requiresDecision: false
   });
-  for (const [i, w] of c.origin.options.transferWindows.entries())
+  for (const [i, w] of calendarOptions(c).transferWindows.entries())
     for (const [date, label] of [[w.start, 'Abertura da janela'], [w.end, 'Fechamento da janela']])
       if (date >= c.seasonStartDate && date <= c.seasonEndDate)
         events.push({
@@ -723,7 +736,7 @@ export function calendarEvents(c: CalendarCareer): CalendarEvent[] {
         label: 'Fechamento da folha mensal',
         requiresDecision: false
       });
-  for (const e of c.origin.options.events)
+  for (const e of calendarOptions(c).events)
     events.push({
       ...e,
       type: 'decision'

@@ -15,10 +15,12 @@ import type { CalendarCareer, CalendarMatchday } from '../domain/calendarTypes';
 import { createCalendarCareer, isCalendarCareer, advanceDay, resolveCalendarAIDate, calendarPauseReason, startCalendarMatchday, commitCalendarMatchday, setCalendarLineup, setCalendarTactics, setCalendarFocus, acknowledgeCalendarEvent } from '../domain/calendar';
 import { calendarCareerView, calendarDetailedView } from '../domain/calendarView';
 import { finalizeCalendarTransfer, toggleCalendarWatchlist } from '../domain/calendar';
+import { advanceToNextSeason, promoteYouthPlayer, releaseYouthPlayer } from '../domain/seasonTransition';
 const displayDate = (date: string) => date.split('-').reverse().join('/');
 
 interface State { calendar: CalendarCareer | null; calendarAdvancing: boolean; career: Career | null; detailed: DetailedCareer | null; session: RoundSession | null; detailedSession: DetailedRound | null; lastRound: DetailedRound | null; speed: '1' | '2' | '4' | '8'; paused: boolean; dirty: boolean; busy: boolean; status: string; error: string }
 type Action = { type: 'replace'; career: Career | DetailedCareer | CalendarCareer; imported: boolean } | { type: 'change'; career: Career } |
+  { type: 'nextSeason' } | { type: 'promoteYouth' | 'releaseYouth'; id: string } |
   { type: 'attributes' } | { type: 'training'; focus: TrainingFocus } | { type: 'watch'; id: string } | { type: 'transfer'; id: string; amount: number } | { type: 'management' } | { type: 'speed'; speed: State['speed'] } | { type: 'tactics'; tactics: Tactics } | { type: 'decision'; command: MatchCommand } |
   { type: 'new' | 'migrate' | 'quick' | 'startLive' | 'tick' | 'step' | 'pause' | 'resume' | 'finish' | 'saved' | 'calendarStart' | 'calendarTick' | 'calendarStop' | 'calendarAck' } |
   { type: 'busy'; value: boolean } | { type: 'error'; error: unknown };
@@ -97,6 +99,17 @@ function reducer(state: State, action: Action): State {
         if (!state.detailed || state.busy) return state;
         const detailed = finalizeTransfer(state.detailed, action.id, action.amount, active(state), actorFor(state.detailed));
         return { ...state, detailed, career: careerView(detailed), dirty: true, error: '', status: 'Transferência concluída. Jogador disponível no elenco.' };
+      }
+      case 'nextSeason': {
+        if (!state.calendar || active(state) || state.busy) return state;
+        const calendar = advanceToNextSeason(state.calendar);
+        return { ...calendarState(state, calendar, `Temporada ${calendar.seasonYear} iniciada. Confira a Leva da Base.`), lastRound: null, paused: true };
+      }
+      case 'promoteYouth':
+      case 'releaseYouth': {
+        if (!state.calendar || active(state) || state.busy) return state;
+        const operation = action.type === 'promoteYouth' ? promoteYouthPlayer : releaseYouthPlayer;
+        return calendarState(state, operation(state.calendar, action.id, actorFor(state.calendar)!), action.type === 'promoteYouth' ? 'Jovem promovido ao elenco.' : 'Jovem dispensado da leva.');
       }
       case 'calendarStart': return state.calendar && !active(state) && !state.busy ? { ...state, calendarAdvancing: true, lastRound: null, error: '' } : state;
       case 'calendarStop': return { ...state, calendarAdvancing: false };
@@ -255,6 +268,15 @@ export function useCareerController(dataset: Dataset | ModernDataset) {
   return { ...state, detailed: visibleDetailed, displayDetailed, active: isActive, view, setView, gamesRound, setGamesRound, headingRef, fileInput, club,
     lineupError: state.career && club ? validateLineup(club, state.career.lineup) || suspensionError : null,
     start, migrate, newCareer, save, load,
+    advanceSeason: () => {
+      if (state.calendar && !isActive && !state.busy && window.confirm(`Avançar para a temporada ${state.calendar.seasonYear + 1}? O histórico será arquivado e os elencos/competições serão atualizados. Exporte um backup se desejar.`)) {
+        dispatch({ type: 'nextSeason' }); setView('club');
+      }
+    },
+    promoteYouth: (id: string) => dispatch({ type: 'promoteYouth', id }),
+    releaseYouth: (id: string) => {
+      if (window.confirm('Dispensar este jovem da leva da base? A decisão não poderá ser desfeita nesta carreira.')) dispatch({ type: 'releaseYouth', id });
+    },
     advanceCalendar: () => dispatch({ type: 'calendarStart' }), stopCalendar: () => dispatch({ type: 'calendarStop' }), acknowledgeEvent: () => dispatch({ type: 'calendarAck' }),
     activateAttributes: () => { if (state.detailed && state.detailed.simulationModel !== 'attributes-1' && !isActive && !state.busy && window.confirm('Ativar atributos individuais (attributes-1)? As próximas partidas terão energia e evolução por jogador. O histórico e a origem serão preservados, sem retorno automático ao modelo anterior. Exporte um backup antes, se desejar.')) dispatch({ type: 'attributes' }); },
     changeTrainingFocus: (focus: TrainingFocus) => dispatch({ type: 'training', focus }),

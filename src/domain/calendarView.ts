@@ -2,7 +2,7 @@
 import type { Career } from './types';
 import type { DetailedCareer } from './detailedTypes';
 import type { CalendarCareer } from './calendarTypes';
-import { calendarCurrentClubs, calendarNextFixture } from './calendar';
+import { calendarCurrentClubs, calendarNextFixture, calendarCompetitions } from './calendar';
 import { daysBetween } from './dates';
 export { calendarNextFixture } from './calendar';
 // Compatibility display DTOs only: never save, simulate or mutate these projections.
@@ -11,7 +11,7 @@ export function calendarCareerView(c: CalendarCareer, managerId = c.humanManager
   const manager = c.humanManagers.find(m => m.id === managerId);
   if (!manager)
     throw new Error('Treinador inexistente.');
-  const state = c.managerStates[manager.id], competition = c.origin.competitions.find(x => x.format !== 'cup' && x.clubIds.includes(manager.clubId)) ?? c.origin.competitions.find(x => x.clubIds.includes(manager.clubId))!;
+  const state = c.managerStates[manager.id], competition = calendarCompetitions(c).find(x => x.format !== 'cup' && x.clubIds.includes(manager.clubId)) ?? calendarCompetitions(c).find(x => x.clubIds.includes(manager.clubId))!;
   return {
     schemaVersion: 1,
     engineVersion: 'mvp-1',
@@ -23,7 +23,7 @@ export function calendarCareerView(c: CalendarCareer, managerId = c.humanManager
       license: 'calendar-view-only'
     },
     competition,
-    competitions: c.origin.competitions,
+    competitions: calendarCompetitions(c),
     humanManagers: c.humanManagers,
     managedClubId: manager.clubId,
     clubs: calendarCurrentClubs(c),

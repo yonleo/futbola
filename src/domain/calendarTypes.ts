@@ -86,6 +86,12 @@ export type CalendarTransition = {
   actor: CalendarActor;
   capacity: number;
 } | {
+  type: 'nextSeason';
+} | {
+  type: 'promoteYouth' | 'releaseYouth';
+  actor: CalendarActor;
+  playerId: string;
+} | {
   type: 'ack';
   actor: CalendarActor;
   eventId: string;
@@ -102,6 +108,7 @@ export interface CalendarCareer {
   engineVersion: 'detailed-1';
   simulationModel: 'attributes-1';
   origin: CalendarOrigin;
+  seasonState?: import('./seasonTypes').SeasonState;
   seasonYear: number;
   currentDate: string;
   seasonStartDate: string;

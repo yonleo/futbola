@@ -42,6 +42,8 @@ const competitionSchema = z.object({
   clubIds: z.array(id).min(2).max(32),
   format: z.enum(['league', 'cup', 'group-knockout']).optional(),
   scope: z.enum(['club', 'national-team']).optional(),
+  pyramidId: z.string().min(1).max(100).optional(),
+  country: z.string().regex(/^[A-Z]{3}$/).optional(),
   schedule: z.object({
     dates: z.array(z.string().refine(isValidDate, 'Data inválida.')).min(1).max(128).optional(),
     startDate: z.string().refine(isValidDate, 'Data inválida.').optional(),

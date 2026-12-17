@@ -6,6 +6,7 @@ import type { CalendarCareer, CalendarOrigin, CalendarTransition } from './calen
 import type { Dataset } from './types';
 import { createCalendarCareer, advanceDay, replayCalendarMatchday, commitCalendarMatchday, setCalendarLineup, setCalendarTactics, setCalendarFocus, finalizeCalendarTransfer, updateCalendarCapacity, acknowledgeCalendarEvent, addCalendarManager } from './calendar';
 import { packEvents, unpackEvents } from './detailedSave';
+import { advanceToNextSeason, promoteYouthPlayer, releaseYouthPlayer } from './seasonTransition';
 import { decodeSave } from './classicSave';
 import { createSchedule, autoLineup } from './game';
 const id = z.string().min(1).max(200).refine(s => !['__proto__', 'constructor', 'prototype'].includes(s));
@@ -29,6 +30,9 @@ const command = z.union([z.object({
   incomingId: id
 }).strict()]);
 const transition = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('nextSeason') }).strict(),
+  z.object({ type: z.literal('promoteYouth'), actor, playerId: id }).strict(),
+  z.object({ type: z.literal('releaseYouth'), actor, playerId: id }).strict(),
   z.object({
     type: z.literal('addManager'),
     manager: z.object({
@@ -180,9 +184,18 @@ function replay(raw: CalendarCareer): CalendarCareer {
   };
   let c = createCalendarCareer(data, m.clubId, o.seed, m.name, o.options);
   c.origin.source = structuredClone(o.source);
-  const transitions = z.array(transition).max(20000).parse(raw.transitions) as CalendarTransition[];
+  const transitions = z.array(transition).parse(raw.transitions) as CalendarTransition[];
   for (const t of transitions) {
     switch (t.type) {
+      case 'nextSeason':
+        c = advanceToNextSeason(c);
+        break;
+      case 'promoteYouth':
+        c = promoteYouthPlayer(c, t.playerId, t.actor);
+        break;
+      case 'releaseYouth':
+        c = releaseYouthPlayer(c, t.playerId, t.actor);
+        break;
       case 'addManager':
         c = addCalendarManager(c, t.manager);
         break;

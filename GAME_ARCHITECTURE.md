@@ -1,6 +1,6 @@
 # GAME_ARCHITECTURE — referência técnica do jogo atual
 
-> **Revisão:** 16/12/2026. **Base anterior ao incremento:** `61b2e50`, branch `feat/atributos-energia-evolucao`. Revisão atual: arquitetura temporal `calendar-1`, competições genéricas e economia `calendar-ledger-1`; contratos anteriores preservados. A base identifica o ponto de partida, não o HEAD posterior à implementação.
+> **Revisão:** 17/12/2026. **Base anterior ao incremento:** `c3606cb`, branch `feat/atributos-energia-evolucao`. Revisão atual: virada consecutiva `season-transition-1`, histórico compacto, acesso/rebaixamento e base sobre calendar-1; contratos anteriores preservados. A base identifica o ponto de partida, não o HEAD posterior à implementação.
 >
 > **Público:** pessoas e IAs que precisam compreender o jogo para analisar, discutir e propor mudanças. Este arquivo descreve o código existente; não autoriza implementar propostas. As regras de trabalho e publicação estão em [CLAUDE.md](CLAUDE.md).
 >
@@ -43,7 +43,7 @@ Este documento descreve o código atual; documentos específicos podem preservar
 
 ### 1.2 Limites de produto
 
-A interface permanece **solo**. Domínio aceita até quatro treinadores e valida autoridade explícita, mas não há servidor, transporte de rede, lobby, Hamachi integrado, autenticação remota ou sincronização entre máquinas. Não há próxima temporada jogável, acesso/rebaixamento efetivos, contratos completos/vendas/empréstimos ou módulos comerciais. Copas são jogáveis quando configuradas nos dados; grupos seguidos de mata-mata e seleções são apenas preparação contratual. Campo2D representa slots/estado, não física contínua. Sem backend, conta ou autosave.
+A interface permanece **solo**. Domínio aceita até quatro treinadores e valida autoridade explícita, mas não há servidor, transporte de rede, lobby, Hamachi integrado, autenticação remota ou sincronização entre máquinas. Calendário v4 permite temporadas consecutivas e acesso/rebaixamento entre divisões compatíveis; contratos completos/vendas/empréstimos e módulos comerciais continuam ausentes. Copas são jogáveis quando configuradas nos dados; grupos seguidos de mata-mata e seleções são apenas preparação contratual. Campo2D representa slots/estado, não física contínua. Sem backend, conta ou autosave.
 
 ## 2. Stack, execução e distribuição
 
@@ -458,13 +458,13 @@ Seis focos: equilibrado, finalização, armação/passe, defesa/pressão, físic
 
 Teto de potencial não rebaixa instantaneamente um atleta já acima dele. Na integração v2/v3, cada membro dos elencos atuais evolui uma vez no **commit válido da rodada**. No calendário v4, o treino-base é diário (delta neutro de developPlayer dividido por sete), e o jogo soma apenas a diferença entre evolução com minutos/nota reais e a base neutra do mesmo contexto, evitando duplicar treino/declínio-base. Quem não participou recebe minutos 0 e nota neutra 6 para treino, sem inventar minutos ou nota de partida. Últimos deltas e diferença de overall ficam em `attributeDevelopment`; não existe diário histórico completo de todos os treinos.
 
-`phase: 'season'` agrega 38 períodos como alternativa de chamada à API. **Não** é bônus cumulativo depois de 38 commits, não gera calendário novo e não incrementa idade. Aniversários e próxima temporada jogável continuam ausentes; logo, na temporada atual, os fatores de idade usam a idade importada.
+`phase: 'season'` agrega 38 períodos como alternativa da API, não bônus cumulativo. A virada v4 **não chama developPlayer**: mantém os atributos já evoluídos, zera apenas os deltas exibidos e soma um ano de idade aos ativos. O treino da temporada seguinte usa essa idade. Não há aniversário individual durante o ano; v1/v2/v3 conservam as regras anteriores.
 
 ## 9. Carreira, calendário e fechamento de rodada
 
 ### 9.1 Calendário v4 e competições genéricas
 
-Fontes: [calendar.ts](src/domain/calendar.ts), [competitions.ts](src/domain/competitions.ts), [dates.ts](src/domain/dates.ts), [docs/calendario-competicoes.md](docs/calendario-competicoes.md). `advanceDay` é puro e retorna exatamente data+1 com um dia de recuperação/treino, ou recusa a operação. `resolveCalendarAIDate` fecha IA da data atual sem avanço e gera transição matchday; advanceUntilNextPause e tick visual chamam esse fechamento antes de advanceDay. Isso permite encerrar a última data da IA sem falso dia extra. Jogo humano ou decisão bloqueia salto. `advanceUntilNextPause` repete até jogo humano, decisão ou todos os torneios completos. No último dia, IA pode concluir sem avançar além da janela. Não gera próxima temporada.
+Fontes: [calendar.ts](src/domain/calendar.ts), [competitions.ts](src/domain/competitions.ts), [dates.ts](src/domain/dates.ts), [docs/calendario-competicoes.md](docs/calendario-competicoes.md). `advanceDay` é puro e retorna exatamente data+1 com um dia de recuperação/treino, ou recusa a operação. `resolveCalendarAIDate` fecha IA da data atual sem avanço e gera transição matchday; advanceUntilNextPause e tick visual chamam esse fechamento antes de advanceDay. Isso permite encerrar a última data da IA sem falso dia extra. Jogo humano ou decisão bloqueia salto. `advanceUntilNextPause` repete até jogo humano, decisão ou todos os torneios completos. No último dia, IA pode concluir sem avançar além da janela. A próxima temporada exige a ação explícita advanceToNextSeason, descrita a seguir.
 
 Ligas: uma ou duas voltas, tier/vagas preparados, desempates configuráveis e prêmio por posição. Copas: sorteio seeded, bye sem partida, uma/duas pernas e final configurável; fase seguinte só nasce após toda fase atual. Aggregate sem gol fora; empate exige shootout na última perna. Shootout usa ativos, GK e atributos efetivos cobrancaDePenalti versus defesaDePenalti/reflexo, RNG determinístico próprio; kicks/placar/vencedor separados, sem gols extras na artilharia. `group-knockout` e `national-team` são recusados como jogo ainda não implementado.
 
@@ -472,7 +472,19 @@ IDs novos incluem temporada, competição, fase/rodada e confrontos: `s2027/bra:
 
 `startCalendarMatchday` considera todos os fixtures pendentes da data e elegibilidade daquela competição. Reutiliza passos/decisões do motor detalhado. `commitCalendarMatchday` reexecuta seed+decisões para verificar sessão, fecha todos os jogos atomicamente, atualiza disciplina, energia, desenvolvimento incremental, fase/prêmio e ledger. Não chama prepareNextRound nem acrescenta três dias.
 
-### 9.1.1 Criação v3 e classificação histórica
+### 9.1.1 Virada de temporada, histórico e base
+
+Fontes: [seasonTransition.ts](src/domain/seasonTransition.ts), [seasonTypes.ts](src/domain/seasonTypes.ts). `advanceToNextSeason` exige todas as competições e fixtures concluídas e nenhuma decisão de base pendente. Cria `seasonState.model=season-transition-1` somente na primeira virada; preserva origin e ledger, sem converter v1/v2/v3. SeasonState guarda clubes-base/competições/opções atuais, histórico, aposentados, levas e registros financeiros congelados dos gerados. Getters calendarBaseClubs/calendarCompetitions/calendarOptions separam estado atual da origem imutável. Transferências antigas permanecem no ledger, mas só as da temporada atual são reaplicadas ao elenco-base atual.
+
+Ordem: histórico → trocas de divisão → idade/aposentadoria → base → reset/agenda. Histórico contém campeão e tabela completa das ligas, vencedor/finalista de copas, placares/penais compactos e resumo anual por atleta/clube (ano, jogos, gols, assistências, média), com líderes agregados por atleta mesmo após transferências. Não guarda eventos por minuto ou momentum das temporadas fechadas. Ledger/prêmios e traces de comandos/transições permanecem; replay reconstrói o passado e compara o arquivo final, não aceita checkpoint cego.
+
+Pirâmide agrupa país único dos clubes e namespace de competição; `country`/`pyramidId` opcionais podem desambiguar. Tiers consecutivos e vagas recíprocas precisam coincidir, preservando o tamanho de cada divisão. Trocas usam tabelas anteriores simultaneamente, não classificação já alterada. Uma única liga conserva participantes sem erro por ausência de destino. Ligas duplicadas no mesmo tier, país misto ou vagas incompatíveis são recusadas explicitamente. Copas mantêm participantes.
+
+Aposentadoria seeded por jogador/ano após idade+1: linha começa34, GK37, chance provisória min(0,9;0,025×(idade−início+1)^1,5), obrigatória aos43/45 respectivamente. Aposentado sai do ativo, mas registro/atributos finais e histórico permanecem. Cada clube recebe no mínimo três jovens16–18, acrescidos conforme déficits do elenco. IDs namespace:newgen:sANO:slug-hash:n;18atributos via generatePlayerAttributes, potencial estimado3–10 e força provisória relativa à reputação. IA integra a leva e garante2GK/18atletas e10linha. Humanos recebem pendentes: promoteYouthPlayer/releaseYouthPlayer exigem ator e transição própria; reposição emergencial mínima1GK/10linha é automática e explicitamente marcada, nunca um elenco inválido. Pendentes precisam ser decididos antes de outra virada.
+
+Reset zera resultados/estatísticas/ratings e disciplina por torneio, restaura energia100 e autoescala gestores; não duplica desenvolvimento. Datas explícitas, janelas e eventos são deslocados pelo aniversário civil;29/fevereiro vira28 em ano não bissexto. Datas padrão são geradas novamente por dia da semana. Fixture/chave contém novo ano. Não há número fixo de temporadas jogáveis; persistem limites técnicos de ano3000/ISO e32MiB, crescimento de histórico/ledger e custo síncrono do replay (não memória infinita).
+
+### 9.1.2 Criação v3 e classificação histórica
 
 No moderno, `createModernCareer` constrói origem própria, arrays de competições e treinador solo; `competitionSchedule` usa `competitionId/rN:home:away` e vincula cada fixture à competição, com seed derivada do ID completo. Cada liga possui calendário/participantes próprios; tabelas filtram competição. Ligas disjuntas avançam juntas pelo round global, inclusive com durações diferentes. A liga curta só recebe prêmio no próprio último round; não continua pagando folha após encerrar. Sem implementação de mata-mata ou promoção automática. O texto clássico a seguir mantém semântica dos saves anteriores.
 
@@ -616,6 +628,8 @@ Apenas carreira entre rodadas é exportável. Sessão, RNG parcial, timer, veloc
 
 Schema de save não é simplesmente a interface TypeScript. Por exemplo, a camada mutável de atributos fica no mapa detalhado dedicado, não inserida na origem v1. Nem todo objeto Zod é `.strict()`: campos desconhecidos podem ser descartados em algumas partes; estruturas próprias de atributos/packing são estritas. Não prometer rejeição universal de qualquer chave extra.
 
+A extensão season-transition-1 mantém envelopev4 e adiciona transições nextSeason/promoteYouth/releaseYouth. CalendarSave reexecuta desde a origem, reconstruindo inclusive as temporadas arquivadas, retiradas e base, e compara histórico/elencos/ledger finais. O limite de20000transições passa a ser por temporada, não um teto vitalício. O limite32MiB permanece; arquivar evita acumular eventos/minuto, não elimina crescimento de placares, histórico, ledger e comandos. Codecs modernSave(v3)/detailedSave(v2/v3) não foram modificados neste incremento.
+
 ### 11.3 Validação detalhada relacional
 
 O decoder verifica, entre outras relações:
@@ -664,11 +678,14 @@ O timer dispara um tick por intervalo: 1000ms (1x),500ms (2x),250ms (4x),125ms (
 | [SquadTacticsScreen](src/screens/SquadTacticsScreen.tsx) | Onze slots, autoescalação, três posturas clássicas ou controles detalhados, energia/suspensão reais, ficha individual e foco de treino quando ativados |
 | [LiveRoundScreen](src/screens/LiveRoundScreen.tsx) | Rodada clássica, placares simultâneos, pausa/passo/finalização, resumo de gols/chutes; sem central detalhada |
 | [DetailedLiveRoundScreen](src/screens/DetailedLiveRoundScreen.tsx) | Central com placar/relógio, velocidades, campo, técnico, estatísticas, feed, momentum, tabela projetada e pós-jogo |
-| [CalendarCompetitionsScreen](src/screens/CalendarCompetitionsScreen.tsx) | v4 seletor de liga/copa, tabela, chaveamento, datas/resultados, pênaltis e detalhes |
+| [CalendarCompetitionsScreen](src/screens/CalendarCompetitionsScreen.tsx) | v4 seletor de liga/copa, tabela, chaveamento, datas/resultados, pênaltis, detalhes e aba Histórico de Temporadas |
+| [YouthIntakePanel](src/screens/YouthIntakePanel.tsx) | Leva pendente com potencial estimado, Promover/Dispensar, comandos puros no controlador |
 | [CompetitionsScreen](src/screens/CompetitionsScreen.tsx) | Classificação, rodadas/resultados, artilharia/líderes e ficha de clube; só competições carregadas |
 | [MarketScreen](src/screens/MarketScreen.tsx) | Filtros/ordenação/ficha, ativação de gestão, observação e compra; sem venda/empréstimo |
 
 Navegação real: Clube, Elenco & Tática, Rodada, Campeonatos & Ligas, Mercado. O pacote padrão contém uma competição; a tela deriva visões por competição das listas modernas e filtra clubes/fixtures/estatísticas. Ligas disjuntas carregadas podem ser consultadas. Não é editor/download de ligas. CalendarCompetitionsScreen oferece seletor, tabela de liga, chave/fases de copa e resultados com pênaltis separados; clubes podem ter partidas em vários torneios conforme o pacote. Consultas anteriores/líderes/ficha de clube permanecem no caminho v1/v2/v3.
+
+No encerramento v4 o painel persistente mostra Avançar para Temporada ANO+1, com confirmação explícita; limpa lastRound ao virar e retorna ao clube. Leva pendente permanece visível e decisões ficam bloqueadas durante sessão/avanço. Dispensar pede confirmação. Sem CSS novo/redesign; filtros/telas antigas não foram reestruturados.
 
 ### 12.3 Ciclo de vida das telas
 
@@ -810,6 +827,7 @@ Dados do save são autocontidos; atualizar dataset local não atualiza silencios
 | Compatibilidade histórica | [engine-baseline.ts](tests/helpers/engine-baseline.ts); hashes de 90 confrontos e saves clássicos capturados antes da extração |
 | Pacotes/arquitetura/economia | [dataPackages.test.ts](tests/dataPackages.test.ts), [modern-domain.test.ts](tests/modern-domain.test.ts), [modern-season.test.ts](tests/modern-season.test.ts), [architecture.spec.ts](tests/browser/architecture.spec.ts); conflitos,erros,até4gestores,ligas disjuntas,byes,ledger/tampering,compatibilidade e relógio1x–8x |
 | Calendário/competições v4 | [calendar-competitions.test.ts](tests/calendar-competitions.test.ts), [competition-rules.test.ts](tests/competition-rules.test.ts), [calendar-season.test.ts](tests/calendar-season.test.ts), [calendar.spec.ts](tests/browser/calendar.spec.ts); datas, duas divisões+copa, disciplina, descanso real, mensalidade, shootout, replay/tampering e UI |
+| Virada consecutiva | [season-transition.test.ts](tests/season-transition.test.ts), [season-transition.spec.ts](tests/browser/season-transition.spec.ts): três temporadas com duas divisões+copa, dez temporadas compactas, idade/base/retirada/ledger/replay, UI de virada/histórico/base |
 | Dados/importação | [importer.test.ts](tests/importer.test.ts); CSV e fonte real opcional, contratos/persistibilidade |
 | Táticas/notas/detalhado | [tactics-ratings.test.ts](tests/tactics-ratings.test.ts), [detailed-engine.test.ts](tests/detailed-engine.test.ts), [matchEngine.test.ts](tests/matchEngine.test.ts) |
 | Integração/descanso/temporada | [detailedIntegration.test.ts](tests/detailedIntegration.test.ts); 38 rodadas, estado projetado, migração e descanso |
@@ -831,6 +849,8 @@ Edge17/17 em desenvolvimento e17/17 em produção. A execução de produção oc
 
 Calendário v4 em16/12/2026: npm run check192casos/191aprovados/zero falhas/1ZIP opcional ausente, tipagem/build aprovados. Inclui temporada20clubes/380partidas, folha mensal única, bilheteria/prêmios, origem imutável, evolução e roundtrip<=32MiB; duas divisões+copa sintéticas completas, pênaltis, disciplina e adulterações. Focados22/22, regressão finalIA1/1 e decisões2/2 aprovados; smoke HTML1/1 e audit0. Bundle600,11kB/gzip178,69kB, avisos Zod não bloqueantes. Browser final desenvolvimento19/19PASS e produção19/19PASS, sequenciais e sem edições de runtime concorrentes. Inspeção direta produção concluiu data de jogos, habilitou Salvar e exibiu extrato,375px sem overflow,Tahoma/sem sombras,console sem erros/requisições falhas. Validação deste incremento encerrada; situação de publicação registrada separadamente em PROGRESSO.md e na entrega. Passo0 anterior: base61b2e50 limpa/sincronizada e check167/zero falhas/1ZIP ausente.
 
+Incremento de virada em17/12/2026: npm run check aprovado com196casos/195aprovados/zero falhas/1ignorado (ZIP externo opcional ausente), tipagem/build aprovados. Focados4/4: três temporadas completas com seis clubes/duas divisões+copa, dez temporadas compactas em mundo mínimo de dois clubes, datas e pirâmides inválidas; não é certificação de dez temporadas com vinte clubes. Novo navegador1/1 e repetição calendário+temporada4/4 aprovados. Cenário do relato manual do botão Avançar Calendário reproduzido com Corinthians: clique real01jan→17jan, Corinthians×Santos, zero dias e ações de jogo, sem erro de console; o bloqueio relatado não foi reproduzido, adicionada regressão específica. Edge completo desenvolvimento21/21PASS (~4,8min) e produção21/21PASS (~2,5min), sequenciais e sem edições de runtime concorrentes. Bundle613,92kB/gzip182,91kB, avisos Zod não bloqueantes. Nenhuma revisão fora do escopo de arquivos afetados foi realizada. Publicação registrada separadamente em PROGRESSO.md e na entrega.
+
 ### 14.3 Calibração e experimento
 
 - [docs/relatorio-calibracao-events-1.md](docs/relatorio-calibracao-events-1.md): bateria seeded de cenários do motor causal de cinco atributos, com limites e achados.
@@ -845,7 +865,7 @@ Não extrapolar esses ensaios para avaliações de atletas reais ou promessa de 
 
 | Sistema | Estado atual |
 |---|---|
-| Liga de teste/temporada única/calendário/tabela | Implementado; regras locais, recorte não oficial |
+| Liga de teste/calendário/tabela | Recorte não oficial; v4 consecutivo, formatos antigos conservam temporada única |
 | Elenco, autoescalação e três posturas clássicas | Implementado |
 | Quatro algoritmos/versionamento compatível | Implementado; attributes-1 padrão novo, modelos antigos preservados |
 | Táticas/formações/substituições/IA detalhada | Implementado, heurístico/provisório; regras/IA diferem por modelo |
@@ -856,8 +876,8 @@ Não extrapolar esses ensaios para avaliações de atletas reais ou promessa de 
 | Mercado/observação/compras/caixa/folha | Padrão novo com folha/bilheteria/prêmio auditáveis; contratos/comercial ausentes |
 | Saves v1/v2/v3/v4 e packing causal | Implementados entre sessões; replay total v4, validação histórica v1–v3; sem autenticidade criptográfica |
 | HTML autossuficiente | Implementado, somente clássico mínimo; gerado local |
-| Próxima temporada/envelhecimento integrado | Planejado; API de desenvolvimento agregada não é essa transição |
-| Múltiplas divisões/copas | Executáveis por dados no calendário v4; acesso/rebaixamento efetivos e mudança de temporada ausentes |
+| Próxima temporada/envelhecimento/base | v4 com virada explícita, aposentadoria seeded, levas/decisões e histórico compacto; regras provisórias |
+| Múltiplas divisões/copas | Executáveis por dados no v4; acesso/rebaixamento na virada entre divisões compatíveis da mesma pirâmide |
 | Contratos completos/vendas/empréstimos/mercado IA/scouting | Planejado; filtro Livre não é agente livre |
 | Moral/entrosamento/fase recente como fatores | Planejado; forma exibida não realimenta motor |
 | Patrocínios/fornecedor/TV/cota/PPV/sócio/naming rights | Requisitos registrados, não implementados |

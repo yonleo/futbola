@@ -19,6 +19,8 @@ export interface Competition {
   // Optional calendar-1 metadata; absence preserves the historical league contract.
   format?: 'league' | 'cup' | 'group-knockout';
   scope?: 'club' | 'national-team';
+  pyramidId?: string;
+  country?: string;
   schedule?: { dates?: string[]; startDate?: string; intervalDays?: number };
   tieBreakers?: ('points' | 'wins' | 'goalDifference' | 'goalsFor' | 'clubId')[];
   prizeByPosition?: number[];
