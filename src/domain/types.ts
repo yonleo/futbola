@@ -8,16 +8,28 @@ export interface Player {
   country: string; potential: number; sourceStarter: boolean; traits: string[]; overall: number; attributes: Attributes;
   // Camada individual versionada; atributos históricos permanecem congelados.
   individualAttributes?: import('./attributes').PlayerAttributes;
+  // Optional source flags; never infer awards from overall. starStatus is a read projection.
+  star?: boolean;
+  world_class?: boolean;
+  starStatus?: import('./stars').StarLevel;
 }
 export interface Club {
   id: string; name: string; country: string; state: string; sourceLevel: number; reputation: number;
   stadium: string; capacity: number; crest?: string; players: Player[];
 }
+export type Confederation = 'CONMEBOL' | 'UEFA' | 'AFC' | 'CAF' | 'CONCACAF' | 'OFC';
 export interface Competition {
   id: string; name: string; tier: number; promotionSlots: number; relegationSlots: number; clubIds: string[];
   season: number; selection: string; doubleRound: boolean;
   // Optional calendar-1 metadata; absence preserves the historical league contract.
-  format?: 'league' | 'cup' | 'group-knockout';
+  format?: 'league' | 'cup' | 'group-knockout' | 'league-phase-knockout';
+  groups?: { size: 4; advancePerGroup?: 1 | 2; doubleRound?: boolean };
+  leaguePhase?: { matchesPerClub: 8 };
+  region?: Confederation;
+  generated?: 'continental-1' | 'intercontinental-1' | 'superworld-1';
+  continental?: 'primary' | 'secondary';
+  prestige?: import('./reputation').CompetitionPrestige;
+  tvRights?: 'collective' | 'individual';
   scope?: 'club' | 'national-team';
   pyramidId?: string;
   country?: string;

@@ -1,9 +1,9 @@
 import { test, expect, type Page } from '@playwright/test';
 import { openLineup, expectMatchdayShell, returnFromSummary } from './legacyCareer';
-import { readFileSync } from 'node:fs';
 import { createModernCareer } from '../../src/domain/roundSimulator';
-import { validateDataPackage } from '../../src/domain/dataset';
-const historicalModernData = validateDataPackage(JSON.parse(readFileSync(new URL('../../public/dados/bra.json', import.meta.url), 'utf8')));
+import { historicalModernData, routeHistoricalPackages } from './historicalPackages';
+
+test.beforeEach(async ({ page }) => { await routeHistoricalPackages(page); });
 
 async function download(page: Page) {
   const pending = page.waitForEvent('download');
@@ -95,7 +95,7 @@ test('pacote externo inválido: erro amigável e recuperação sem crash', async
   let invalid = true;
   await page.route('**/dados/manifest.json', async route => {
     if (invalid) await route.fulfill({ contentType: 'application/json', body: '{"schemaVersion":999}' });
-    else await route.continue();
+    else await route.fallback();
   });
   await page.goto('/');
   await expect(page.getByRole('alert')).toBeVisible();

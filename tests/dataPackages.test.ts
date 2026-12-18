@@ -102,7 +102,7 @@ test('manifesto rejeita duplicatas, reservados e caminhos externos ou traversal'
   assert.throws(() => validatePackageManifest(manifest(['custom-test', 'custom-test'])), /duplicada/);
   assert.throws(() => validatePackageManifest(manifest(['constructor'])), DataPackageError);
   assert.throws(() => validatePackageManifest({ version: 1, packages: [] }), DataPackageError);
-  assert.throws(() => validatePackageManifest(manifest(Array.from({ length: 33 }, (_, i) => `pack-${i}`))), DataPackageError);
+  assert.throws(() => validatePackageManifest(manifest(Array.from({ length: DATA_LIMITS.packages + 1 }, (_, i) => `pack-${i}`))), DataPackageError);
 });
 test('merge preserva todas competições e fontes; rejeita namespace/ID duplicado sem sobrescrita', () => {
   const a = fixture('custom-a'), b = fixture('custom-b');

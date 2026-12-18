@@ -15,6 +15,7 @@ export interface LivePlayer {
   leftAt: number | null;
   actions: PlayerActions;
   rating: number;
+  medical?: { sacrifice: boolean; injury?: import('./injuries').Injury; injuredSlot?: number; substitutionPending?: boolean };
 }
 export interface LiveTeam {
   id: string;
@@ -23,6 +24,8 @@ export interface LiveTeam {
   players: Record<string, LivePlayer>;
   substitutions: number;
   ai: boolean;
+  managerProfile?: import('./managers').ManagerProfile;
+  aiReaction?: { goals: number; reds: number; critical: string[]; lastMinute: number };
 }
 export interface DetailedStats {
   possession: number;
@@ -64,6 +67,7 @@ export interface DetailedEvent {
   onTarget?: boolean;
   tactics?: Tactics;
   reason?: 'secondYellow' | 'directRed' | 'decision';
+  injury?: import('./injuries').Injury;
 }
 export interface MomentumPoint { minute: number; value: number; eventIds: string[] }
 export interface DetailedResult {
@@ -94,9 +98,16 @@ export interface DetailedMatch {
   away: LiveTeam;
   result: DetailedResult;
   decisions: { minute: number; side: Side; command: MatchCommand }[];
+  tacticalRules?: 'manager-career-1';
+  medicalContext?: MatchMedicalContext;
 }
-export type MatchCommand = { type: 'tactics'; tactics: Tactics } |
+export type MatchCommand = { type: 'tactics'; tactics: Tactics; moveSlot?: { slot: number; anchorId: string } } |
   { type: 'substitute'; outgoingId: string; incomingId: string };
+export interface MatchMedicalContext {
+  rules: 'staff-injuries-1'; date: string; fixtureId: string;
+  players: Record<string, { restDays: number; recentInjuries: number; sacrifice: boolean }>;
+  clubs: Record<string, { prevention: number; recovery: number; loadControl: number }>;
+}
 export interface MatchOptions {
   simulationModel?: SimulationModel;
   competitionId?: string;
@@ -109,6 +120,10 @@ export interface MatchOptions {
   awayAI?: boolean;
   neutral?: boolean;
   initialEnergy?: Record<string, number>;
+  tacticalRules?: 'manager-career-1';
+  homeManagerProfile?: import('./managers').ManagerProfile;
+  awayManagerProfile?: import('./managers').ManagerProfile;
+  medicalContext?: MatchMedicalContext;
 }
 export interface PitchPlayer extends FormationSlot { id: string; energy: number; rating: number }
 export interface PlayerCareerRecord {

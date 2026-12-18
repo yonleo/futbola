@@ -84,9 +84,9 @@ test('agenda rejeita colisão de fase futura, datas irreais, janela e regras inc
   const c = calendarDataset().competitions[0]; c.schedule = { dates: ['2027-01-17'] };
   assert.throws(() => competitionDates(c, year, start, end, 2), /Quantidade/);
   c.format = 'group-knockout';
-  assert.throws(() => buildCompetitionPlan([c], year, start, end, 1), /implementado/);
-  c.format = 'league'; c.scope = 'national-team';
-  assert.throws(() => buildCompetitionPlan([c], year, start, end, 1), /implementado/);
+  assert.throws(() => buildCompetitionPlan([c], year, start, end, 1), /copa|grupo|cup|mata|formato/i);
+  c.format = 'league'; c.scope = 'national-team'; delete c.schedule;
+  assert.ok(buildCompetitionPlan([c], year, start, end, 1).fixtures.length > 0);
 });
 test('pacote valida agenda nova mesmo sem format explícito, preservando o default legado', () => {
   const pack = calendarDataset(6);

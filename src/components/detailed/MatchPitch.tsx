@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { DetailedMatch, LivePlayer, LiveTeam, Side } from '../../domain/detailedTypes';
-import { FORMATIONS } from '../../domain/tactics';
+import { FORMATIONS, tacticalSlots, validateGridTactics } from '../../domain/tactics';
+import { gridSlots } from '../../domain/formations';
 import { POSITIONS } from '../../domain/types';
 
 export interface MatchPitchProps {
@@ -58,6 +59,8 @@ function PlayerMarks({ player, team, match }: { player: LivePlayer; team: LiveTe
 
 export default function MatchPitch({ match, managedClubId, onChooseSubstitute }: MatchPitchProps) {
   const id = useId();
+  const gridEnabled = match.tacticalRules === 'manager-career-1';
+  const formationLabel = (team: LiveTeam) => gridEnabled ? team.tactics.gridFormation ?? team.tactics.formation : team.tactics.formation;
   const matchKey = JSON.stringify([match.home.id, match.away.id, match.result.seed]);
   const [selection, setSelection] = useState<{ matchKey: string; side: Side; playerId: string } | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -85,10 +88,10 @@ export default function MatchPitch({ match, managedClubId, onChooseSubstitute }:
     <h3 id={`${id}-title`} className="match-pitch-title">Campo da partida</h3>
     <div className="match-pitch-legend">
       {sides.map(side => <span key={side} className={`match-pitch-team match-pitch-team-${side}`}>
-        {sideLabel[side]}{match[side].id === managedClubId ? ' · sua equipe' : ''} · {match[side].tactics.formation}
+        {sideLabel[side]}{match[side].id === managedClubId ? ' · sua equipe' : ''} · {formationLabel(match[side])}
       </span>)}
     </div>
-    <p id={`${id}-help`} className="match-pitch-help">Posições fixas por formação. Número indica a vaga, não a camisa. Selecione um jogador para ver suas ações.</p>
+    <p id={`${id}-help`} className="match-pitch-help">{gridEnabled ? 'Posições da grade tática; mova sua equipe nos comandos do técnico.' : 'Posições fixas por formação.'} Número indica a vaga, não a camisa. Selecione um jogador para ver suas ações.</p>
     <div className="match-pitch-field" role="group" aria-label="As duas equipes em campo" aria-describedby={`${id}-help`} style={{ position: 'relative' }}>
       <div className="match-pitch-markings" aria-hidden="true">
         <span className="match-pitch-halfway" /><span className="match-pitch-centre-circle" />
@@ -96,18 +99,20 @@ export default function MatchPitch({ match, managedClubId, onChooseSubstitute }:
       </div>
       {sides.map(side => {
         const team = match[side];
+        const slots = gridEnabled ? tacticalSlots(validateGridTactics(team.tactics)) : FORMATIONS[team.tactics.formation];
+        const grid = gridEnabled ? gridSlots(team.tactics.gridFormation ?? team.tactics.formation, team.tactics.anchors) : null;
         return Object.values(team.players).filter(player => player.status === 'playing' && player.slot !== null).map(player => {
-          const slot = FORMATIONS[team.tactics.formation][player.slot!];
+          const slot = slots[player.slot!];
           if (!slot) return null;
           const active = selectedTeam?.id === team.id && selected?.player.id === player.player.id;
           return <div key={`${side}-${player.player.id}`} className={`pitch-token pitch-token-${side}${active ? ' pitch-token-selected' : ''}`} style={{
             position: 'absolute', left: `${side === 'home' ? slot.x : 100 - slot.x}%`,
             top: `${side === 'home' ? 4 + slot.y * 0.43 : 96 - slot.y * 0.43}%`, transform: 'translate(-50%, -50%)',
           }}>
-            <button type="button" className="pitch-token-button" aria-label={`${sideLabel[side]}, vaga ${player.slot! + 1}, função ${POSITIONS[slot.position]}, ${playerSummary(player)}`}
+            <button type="button" className="pitch-token-button" aria-label={`${sideLabel[side]}, vaga ${player.slot! + 1}, função ${grid?.[player.slot!].label ?? POSITIONS[slot.position]}, ${playerSummary(player)}`}
               aria-expanded={active} aria-controls={active ? `${id}-player-card` : undefined}
               onClick={event => choosePlayer(side, player.player.id, event.currentTarget)}>
-              <span className="pitch-token-position">{POSITIONS[slot.position]} <span className="pitch-token-number">{player.slot! + 1}</span></span>
+              <span className="pitch-token-position">{grid?.[player.slot!].roleAlias ?? POSITIONS[slot.position]} <span className="pitch-token-number">{player.slot! + 1}</span></span>
               <span className="pitch-token-name">{shortName(player.player.name)}</span>
               <RatingBadge player={player} />
             </button>
@@ -148,7 +153,7 @@ export default function MatchPitch({ match, managedClubId, onChooseSubstitute }:
         const team = match[side];
         const players = Object.values(team.players).filter(player => player.status === 'playing' && player.slot !== null);
         return <section key={side} className={`match-pitch-list-team match-pitch-list-${side}`}>
-          <h4>{sideLabel[side]} · {team.tactics.formation}</h4>
+          <h4>{sideLabel[side]} · {formationLabel(team)}</h4>
           <ul>{players.map(player => <li key={player.player.id}>
             <button type="button" onClick={event => choosePlayer(side, player.player.id, event.currentTarget)}>{playerSummary(player)} · vaga {player.slot! + 1}</button>
           </li>)}</ul>

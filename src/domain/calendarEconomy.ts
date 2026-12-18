@@ -3,20 +3,28 @@ import type { CalendarCareer, CalendarActor } from './calendarTypes';
 import type { Club } from './types';
 import { playerSalary, playerValue } from './management';
 import { leagueStandings } from './competitions';
-import { calendarCompetitions, calendarFinancialPlayers } from './calendar';
+import { calendarCompetitions, calendarFinancialPlayers, calendarCurrentClubs } from './calendar';
+import { ticketReaction, recommendedTicket, livingMonthIncome, livingMatchReputation } from './commercial';
+import { starOffFieldMultiplier } from './stars';
+import { contractWages } from './contracts';
+import { professionalPayroll } from './managerCareer';
+import { staffWages } from './staff';
+import { changeFanApproval } from './board';
 
 export interface CalendarLedgerEntry {
   id: string;
   date: string;
   sequence: number;
   clubId: string;
-  type: 'transfer' | 'ticket' | 'wages' | 'prize' | 'reputation' | 'capacity';
+  type: 'transfer' | 'ticket' | 'wages' | 'prize' | 'reputation' | 'capacity' | 'commercial' | 'membership';
+  contractId?: string;
   amount: number;
   fixtureId?: string;
   competitionId?: string;
   previous?: number;
   next?: number;
   managerId?: string;
+  wageBreakdown?: { players: number; staff: number };
 }
 
 export interface CalendarEconomy {
@@ -73,13 +81,18 @@ export function calendarEntry(c: CalendarCareer, e: Omit<CalendarLedgerEntry, 'd
 
 export function closeCalendarMonth(c: CalendarCareer, clubs: Club[]): void {
   const month = c.currentDate.slice(0, 7);
+  livingMonthIncome(c);
+  if(c.professional) professionalPayroll(c);
   for (const club of clubs) {
     const base = calendarFinancialPlayers(c);
+    const players = c.market ? contractWages(c,club.id) : club.players.reduce((s,p)=>calendarMoney(s+playerSalary(base.get(p.id)!)),0);
+    const staff = c.staff ? staffWages(c,club.id) : 0;
     calendarEntry(c, {
       id: `wages:${month}:${club.id}`,
       clubId: club.id,
       type: 'wages',
-      amount: -calendarMoney(club.players.reduce((s, p) => calendarMoney(s + playerSalary(base.get(p.id)!)), 0))
+      amount: -calendarMoney(players + staff),
+      ...(c.staff ? {wageBreakdown:{players,staff}} : {})
     });
   }
 }
@@ -88,17 +101,29 @@ export function calendarMatchEconomy(c: CalendarCareer, fixtureIds: string[], pr
   const economy = c.management.economy;
   for (const id of fixtureIds) {
     const f = c.fixtures.find(x => x.id === id)!, r = c.results[id], comp = calendarCompetitions(c).find(x => x.id === f.competitionId)!;
-    const table = comp.format === 'cup' ? [] : leagueStandings(comp, c.fixtures, previousResults), row = table.find(x => x.clubId === f.homeId), rank = table.findIndex(x => x.clubId === f.homeId), s = economy.clubs[f.homeId];
+    const table = (comp.format ?? 'league') !== 'league' ? [] : leagueStandings(comp, c.fixtures, previousResults), row = table.find(x => x.clubId === f.homeId), rank = table.findIndex(x => x.clubId === f.homeId), s = economy.clubs[f.homeId];
     const campaign = row?.played ? row.points / (row.played * 3) : .5, position = row?.played ? (table.length - 1 - rank) / Math.max(1, table.length - 1) : .5;
-    const occupancy = Math.min(1, .35 + .035 * s.reputation + .2 * (campaign + position) / 2);
+    let occupancy = Math.min(1, .35 + .035 * s.reputation + .2 * (campaign + position) / 2);
+    let price = 30;
+    if (c.living) {
+      const live = c.living.clubs[f.homeId];
+      price = live.commercial.ticketPrice;
+      const reaction = ticketReaction(price, recommendedTicket(c, f.homeId), live.board.fanApproval);
+      const players = c.living.stars;
+      const starAppeal = 1 + Math.min(.25, calendarCurrentClubs(c).find(x => x.id === f.homeId)!.players.reduce((sum,p) => sum + starOffFieldMultiplier(players[p.id]?.level ?? 'none') - 1, 0));
+      occupancy = Math.min(1, (.35 + .0035 * live.reputation.value + .2 * (campaign + position) / 2) * reaction.occupancyMultiplier * starAppeal);
+      live.board = changeFanApproval(live.board, reaction.approvalDelta);
+      live.commercial.boycott = reaction.boycott;
+    }
     calendarEntry(c, {
       id: `ticket:${id}`,
       type: 'ticket',
       clubId: f.homeId,
       fixtureId: id,
       competitionId: comp.id,
-      amount: calendarMoney(Math.floor(s.stadiumCapacity * occupancy) * 30)
+      amount: calendarMoney(Math.floor(s.stadiumCapacity * occupancy) * price)
     });
+    if (c.living) { livingMatchReputation(c, id); continue; }
     for (const clubId of [f.homeId, f.awayId]) {
       const previous = economy.clubs[clubId].reputation, diff = clubId === f.homeId ? r.homeGoals - r.awayGoals : r.awayGoals - r.homeGoals, next = Math.max(0, Math.min(10, previous + Math.sign(diff) * .01));
       calendarEntry(c, {
@@ -120,7 +145,7 @@ export function calendarCompetitionPrizes(c: CalendarCareer): void {
   const qualified = (id: string) => c.seasonState ? `s${c.seasonYear}:${id}` : id;
   for (const state of c.competitionStates) {
     const comp = calendarCompetitions(c).find(x => x.id === state.competitionId)!;
-    if (comp.format === 'cup')
+    if (comp.format === 'cup' || comp.format === 'group-knockout' || comp.format === 'league-phase-knockout')
       for (const tie of state.ties) {
         if (tie.winnerId && tie.fixtureIds.length && comp.cup?.advancePrize && !c.management.economy.ledger.some(e => e.id === qualified(`advance:${tie.id}`)))
           calendarEntry(c, {
@@ -133,7 +158,7 @@ export function calendarCompetitionPrizes(c: CalendarCareer): void {
       }
     if (!state.completed)
       continue;
-    if (comp.format === 'cup') {
+    if (comp.format === 'cup' || comp.format === 'group-knockout' || comp.format === 'league-phase-knockout') {
       if (state.championId && comp.cup?.titlePrize && !c.management.economy.ledger.some(e => e.id === qualified(`title:${comp.id}`)))
         calendarEntry(c, {
           id: qualified(`title:${comp.id}`),
@@ -145,7 +170,7 @@ export function calendarCompetitionPrizes(c: CalendarCareer): void {
     }
     else
       leagueStandings(comp, c.fixtures, c.results).forEach((row, index) => {
-        const amount = comp.prizeByPosition?.[index] ?? (comp.prizeByPosition ? undefined : Math.round((comp.clubIds.length - index) * 100000 * (1 + c.management.economy.clubs[row.clubId].reputation) / comp.tier));
+        const amount = comp.prizeByPosition?.[index] ?? (comp.prizeByPosition ? undefined : Math.round((comp.clubIds.length - index) * 100000 * (1 + (c.living ? c.living.clubs[row.clubId].reputation.value / 10 : c.management.economy.clubs[row.clubId].reputation)) / comp.tier));
         if (amount !== undefined && !c.management.economy.ledger.some(e => e.id === qualified(`prize:${comp.id}:${row.clubId}`)))
           calendarEntry(c, {
             id: qualified(`prize:${comp.id}:${row.clubId}`),

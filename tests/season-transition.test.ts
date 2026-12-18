@@ -26,13 +26,19 @@ function complete(c: CalendarCareer): CalendarCareer {
     assert.ok(++iterations < 100);
     c = advanceUntilNextPause(c);
     const reason = calendarPauseReason(c);
-    if (reason?.type === 'decision') c = acknowledgeCalendarEvent(c, { managerId: 'manager-1', clubId: c.humanManagers[0].clubId }, reason.eventId!);
+    if (reason?.type === 'decision') {
+      const manager = c.humanManagers[0];
+      assert.ok(manager.clubId !== null);
+      c = acknowledgeCalendarEvent(c, { managerId: 'manager-1', clubId: manager.clubId }, reason.eventId!);
+    }
     if (reason?.type === 'matchday') c = commitCalendarMatchday(c, { ...finishRound(startCalendarMatchday(c)), date: c.currentDate });
   }
   return c;
 }
 function resolveYouth(c: CalendarCareer): CalendarCareer {
-  const actor = { managerId: 'manager-1', clubId: c.humanManagers[0].clubId };
+  const manager = c.humanManagers[0];
+  assert.ok(manager.clubId !== null);
+  const actor = { managerId: 'manager-1', clubId: manager.clubId };
   const pending = pendingYouthIntake(c, actor.clubId);
   for (const [index, player] of pending.entries()) c = index === 0 ? promoteYouthPlayer(c, player.id, actor) : releaseYouthPlayer(c, player.id, actor);
   return c;

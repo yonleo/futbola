@@ -1,5 +1,12 @@
 
 import { z } from 'zod';
+import { hireStaff, renewStaff, dismissStaff } from './staff';
+import { applyAssistantSuggestion } from './assistantAdvice';
+import { setCalendarSacrifice } from './calendar';
+import { proposeMarket, respondMarket } from './negotiation';
+import { resignManager, applyManager, respondJobOffer, acknowledgeProfessional } from './managerCareer';
+import { GRID_FORMATIONS, GRID_ANCHORS } from './formations';
+import { setMarketListing, exerciseLoanOption } from './contracts';
 import { ATTRIBUTE_NAMES } from './attributes';
 import { dataPackageSchema } from './dataset';
 import type { CalendarCareer, CalendarOrigin, CalendarTransition } from './calendarTypes';
@@ -8,6 +15,7 @@ import { createCalendarCareer, advanceDay, replayCalendarMatchday, commitCalenda
 import { packEvents, unpackEvents } from './detailedSave';
 import { advanceToNextSeason, promoteYouthPlayer, releaseYouthPlayer } from './seasonTransition';
 import { decodeSave } from './classicSave';
+import { signCommercialOffer, setTicketPrice, setMembershipPlan } from './commercial';
 import { createSchedule, autoLineup } from './game';
 const id = z.string().min(1).max(200).refine(s => !['__proto__', 'constructor', 'prototype'].includes(s));
 const actor = z.object({
@@ -17,19 +25,42 @@ const actor = z.object({
 const tactics = z.object({
   mentality: z.enum(['ultraDefensive', 'defensive', 'balanced', 'attacking', 'ultraAttacking']),
   style: z.enum(['possession', 'tikiTaka', 'counter', 'buildUp', 'longBall', 'highPress', 'lowBlock']),
-  formation: z.enum(['4-4-2', '4-3-3', '4-2-3-1', '3-5-2', '5-3-2'])
+  formation: z.enum(['4-4-2', '4-3-3', '4-2-3-1', '3-5-2', '5-3-2']),
+  gridFormation: z.string().refine(s => Object.hasOwn(GRID_FORMATIONS,s)).optional(),
+  anchors: z.array(z.string().refine(s => GRID_ANCHORS.some(a => a.anchorId === s))).length(11).optional()
 }).strict();
 const individualAttributes = z.object(Object.fromEntries(ATTRIBUTE_NAMES.map(name => [name, z.number().min(1).max(99).refine(value => Math.abs(value * 1e6 - Math.round(value * 1e6)) < 1e-6)]))).strict();
 const focus = z.enum(['balanced', 'finishing', 'passing', 'defending', 'physical', 'goalkeeping']);
 const command = z.union([z.object({
   type: z.literal('tactics'),
-  tactics
+  tactics,
+  moveSlot: z.object({slot:z.number().int().min(0).max(10),anchorId:z.string().refine(s=>GRID_ANCHORS.some(a=>a.anchorId===s))}).strict().optional()
 }).strict(), z.object({
   type: z.literal('substitute'),
   outgoingId: id,
   incomingId: id
 }).strict()]);
+const money = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const marketTerms = z.object({fee:money,salaryMonthly:money,signingBonus:money,seasons:z.number().int().min(1).max(5),promisedRole:z.enum(['pillar','important','rotation','prospect','surplus']),releaseClause:money.optional(),sellOnPct:z.number().min(0).max(100).optional(),wageSharePct:z.number().min(0).max(100).optional(),buyOptionFee:money.optional(),loanEndDate:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()}).strict();
+const signedDeal = z.object({id,playerId:id,kind:z.enum(['buy','loan','renew','precontract']),fromClubId:id.nullable(),toClubId:id,signedDate:z.string(),signedSequence:z.number().int().min(0),effectiveDate:z.string(),terms:marketTerms,status:z.enum(['pending','completed','failed']),reason:z.string().optional(),optionLoanId:id.optional(),releaseByClause:z.boolean().optional()}).strict();
+const staffTerms=z.object({salaryMonthly:money,contractEndSeason:z.number().int().min(1).max(3005),terminationFee:money,signingBonus:money}).strict();
 const transition = z.discriminatedUnion('type', [
+  z.object({type:z.literal('staffHire'),actor,staffId:id,terms:staffTerms}).strict(),
+  z.object({type:z.literal('staffRenew'),actor,staffId:id,terms:staffTerms}).strict(),
+  z.object({type:z.literal('staffDismiss'),actor,staffId:id}).strict(),
+  z.object({type:z.literal('sacrifice'),actor,playerId:id,fixtureId:z.string().min(1).max(512),enabled:z.boolean()}).strict(),
+  z.object({type:z.literal('assistantSuggestion'),actor,suggestionId:z.string().min(1).max(512)}).strict(),
+  z.object({type:z.literal('managerResign'),managerId:id}).strict(),
+  z.object({type:z.literal('managerApply'),managerId:id,vacancyId:id}).strict(),
+  z.object({type:z.literal('managerOffer'),managerId:id,offerId:id,accept:z.boolean()}).strict(),
+  z.object({type:z.literal('managerAck'),managerId:id,noticeId:id}).strict(),
+  z.object({type:z.literal('marketOffer'),actor,playerId:id,kind:z.enum(['buy','loan','renew','precontract']),terms:marketTerms}).strict(),
+  z.object({type:z.literal('marketRespond'),actor,negotiationId:id,response:z.enum(['accept','reject','counter']),terms:marketTerms.optional()}).strict(),
+  z.object({type:z.literal('marketListing'),actor,playerId:id,listing:z.enum(['sale','loan']).nullable()}).strict(),
+  z.object({type:z.literal('marketOption'),actor,playerId:id}).strict(),
+  z.object({type:z.literal('commercial'),actor,kind:z.enum(['master','supplier','tv']),profile:z.enum(['conservative','balanced','aggressive'])}).strict(),
+  z.object({type:z.literal('ticketPrice'),actor,price:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)}).strict(),
+  z.object({type:z.literal('membership'),actor,plan:z.enum(['popular','balanced','premium'])}).strict(),
   z.object({ type: z.literal('nextSeason') }).strict(),
   z.object({ type: z.literal('promoteYouth'), actor, playerId: id }).strict(),
   z.object({ type: z.literal('releaseYouth'), actor, playerId: id }).strict(),
@@ -82,9 +113,9 @@ const transition = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('ack'),
     actor,
-    eventId: id
+    eventId: z.string().min(1).max(1024).refine(s => !['__proto__', 'constructor', 'prototype'].includes(s))
   }).strict(),
-]);
+] );
 function canonical(v: unknown): unknown {
   if (Array.isArray(v))
     return v.map(canonical);
@@ -102,16 +133,17 @@ function validateOrigin(origin: CalendarOrigin): void {
     z.object({ name: z.string().min(1).max(200), version: z.string().min(1).max(100), importedAt: z.string().min(1).max(100), selectedClubCount: z.number().int().nonnegative(), selectedPlayerCount: z.number().int().nonnegative(), sha256: z.string().regex(/^[a-f0-9]{64}$/).optional(), license: z.string().max(200).optional() }).strict()
   ]);
   source.parse(origin?.source);
+  z.enum(['living-club-1','market-contracts-1','manager-career-1','staff-injuries-1','global-competitions-1']).optional().parse(origin?.rulesVersion);
   z.number().int().min(0).max(4294967295).parse(origin?.seed);
-  if (!origin || !Array.isArray(origin.clubs) || origin.clubs.length < 2 || origin.clubs.length > 1024 || !Array.isArray(origin.competitions) || !origin.humanManagers || origin.humanManagers.length !== 1)
+  if (!origin || !Array.isArray(origin.clubs) || origin.clubs.length < 2 || origin.clubs.length > 2048 || !Array.isArray(origin.competitions) || !origin.humanManagers || origin.humanManagers.length !== 1)
     fail();
   // Calendar saves also accept historical Dataset identities without re-ID. Only
   // the package namespace grammar is replaced; all competition metadata stays validated.
   const savedCompetition = dataPackageSchema.shape.competitions.element.extend({
     id,
-    clubIds: z.array(id).min(2).max(32)
+    clubIds: z.array(id).min(2).max(64)
   });
-  z.array(savedCompetition).min(1).max(32).parse(origin.competitions);
+  z.array(savedCompetition).min(1).max(160).parse(origin.competitions);
   const m = z.object({
     id: z.literal('manager-1'),
     name: z.string().min(1).max(200),
@@ -133,7 +165,9 @@ function validateOrigin(origin: CalendarOrigin): void {
       sourceClubs.push(origin.clubs[0]);
     const clubs = sourceClubs.map(club => ({ ...club, players: club.players.map(player => {
       if (player.individualAttributes !== undefined) individualAttributes.parse(player.individualAttributes);
-      const { individualAttributes: _attributes, ...classic } = player;
+      if (player.star !== undefined) z.boolean().parse(player.star);
+      if (player.world_class !== undefined) z.boolean().parse(player.world_class);
+      const { individualAttributes: _attributes, star: _star, world_class: _world, ...classic } = player;
       return classic;
     }) }));
     const base = {
@@ -182,11 +216,31 @@ function replay(raw: CalendarCareer): CalendarCareer {
     competition: o.competitions[0],
     competitions: o.competitions
   };
-  let c = createCalendarCareer(data, m.clubId, o.seed, m.name, o.options);
+  let c = createCalendarCareer(data, m.clubId, o.seed, m.name, o.options, o.rulesVersion);
   c.origin.source = structuredClone(o.source);
-  const transitions = z.array(transition).parse(raw.transitions) as CalendarTransition[];
+  const transitions = z.array(z.unknown()).parse(raw.transitions).map(value => {
+    if (!value || typeof value !== 'object') fail();
+    const {marketDeals,...command} = value as Record<string,unknown>;
+    return {...transition.parse(command),...(marketDeals !== undefined ? {marketDeals:z.array(signedDeal).max(2048).parse(marketDeals)} : {})};
+  }) as CalendarTransition[];
   for (const t of transitions) {
     switch (t.type) {
+      case 'staffHire': c=hireStaff(c,t.actor,t.staffId,t.terms); break;
+      case 'staffRenew': c=renewStaff(c,t.actor,t.staffId,t.terms); break;
+      case 'staffDismiss': c=dismissStaff(c,t.actor,t.staffId); break;
+      case 'sacrifice': c=setCalendarSacrifice(c,t.actor,t.playerId,t.fixtureId,t.enabled); break;
+      case 'assistantSuggestion': c=applyAssistantSuggestion(c,t.actor,t.suggestionId); break;
+      case 'managerResign': c=resignManager(c,t.managerId); break;
+      case 'managerApply': c=applyManager(c,t.managerId,t.vacancyId); break;
+      case 'managerOffer': c=respondJobOffer(c,t.managerId,t.offerId,t.accept); break;
+      case 'managerAck': c=acknowledgeProfessional(c,t.managerId,t.noticeId); break;
+      case 'marketOffer': c = proposeMarket(c,t.actor,t.playerId,t.kind,t.terms); break;
+      case 'marketRespond': c = respondMarket(c,t.actor,t.negotiationId,t.response,t.terms); break;
+      case 'marketListing': c = setMarketListing(c,t.actor,t.playerId,t.listing); break;
+      case 'marketOption': c = exerciseLoanOption(c,t.actor,t.playerId); break;
+      case 'commercial': c = signCommercialOffer(c,t.actor,t.kind,t.profile); break;
+      case 'ticketPrice': c = setTicketPrice(c,t.actor,t.price); break;
+      case 'membership': c = setMembershipPlan(c,t.actor,t.plan); break;
       case 'nextSeason':
         c = advanceToNextSeason(c);
         break;
@@ -200,7 +254,7 @@ function replay(raw: CalendarCareer): CalendarCareer {
         c = addCalendarManager(c, t.manager);
         break;
       case 'advanceDay':
-        c = advanceDay(c);
+        c = advanceDay(c,t.marketDeals);
         break;
       case 'matchday':
         c = commitCalendarMatchday(c, replayCalendarMatchday(c, t.decisions));
@@ -224,6 +278,7 @@ function replay(raw: CalendarCareer): CalendarCareer {
         c = acknowledgeCalendarEvent(c, t.actor, t.eventId);
         break;
     }
+    if (!equal(c.transitions.at(-1),t)) fail();
   }
   const watch = z.array(id).max(100000).parse(raw.management?.watchlist);
   if (new Set(watch).size !== watch.length || watch.some(id => !Object.hasOwn(c.players, id)))
@@ -244,6 +299,8 @@ export function decodeCalendarSave(text: string): CalendarCareer {
   let raw: unknown;
   try {
     raw = unpackEvents(JSON.parse(text));
+    const value=raw as CalendarCareer;
+    if(value?.origin?.rulesVersion==='global-competitions-1' && value.international?.results)unpackEvents(value.international);
   }
   catch {
     throw new Error('JSON ou eventos calendar inválidos.');
@@ -256,7 +313,8 @@ export function decodeCalendarSave(text: string): CalendarCareer {
 export function encodeCalendarSave(c: CalendarCareer): string {
   const text = JSON.stringify({
     ...c,
-    results: Object.fromEntries(Object.entries(c.results).map(([id, r]) => [id, packEvents(r)]))
+    results: Object.fromEntries(Object.entries(c.results).map(([id, r]) => [id, packEvents(r)])),
+    ...(c.international?{international:{...c.international,results:Object.fromEntries(Object.entries(c.international.results).map(([id,r])=>[id,packEvents(r)]))}}:{})
   });
   decodeCalendarSave(text);
   return text;

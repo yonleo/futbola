@@ -11,6 +11,15 @@ import RetroTable from '../components/layout/RetroTable';
 import '../styles/market.css';
 import type { CalendarCareer } from '../domain/calendarTypes';
 import { calendarTransferPreview, calendarClubFinance, calendarMarketPlayers } from '../domain/calendar';
+import { commercialOffers, recommendedTicket, type CommercialKind, type CommercialProfile, type MembershipPlan } from '../domain/commercial';
+import PlayerStar from '../components/detailed/PlayerStar';
+import MarketContractsPanel from '../components/MarketContractsPanel';
+import type { DealKind, MarketTerms } from '../domain/contracts';
+const commercialKinds: CommercialKind[] = ['master', 'supplier', 'tv'];
+const kindLabels = { master: 'Patrocínio master', supplier: 'Fornecedor esportivo', tv: 'TV / transmissão' };
+const profileLabels = { conservative: 'Conservador', balanced: 'Equilibrado', aggressive: 'Agressivo' };
+const membershipLabels = { popular: 'Popular', balanced: 'Equilibrada', premium: 'Premium' };
+
 
 type MarketRow = {
   player: Player;
@@ -23,9 +32,16 @@ type MarketRow = {
 type MarketStatus = '' | 'Titular' | 'Reserva' | 'Livre' | 'Observados';
 type MarketScreenProps = {
   calendar?: CalendarCareer | null;
+  onMarketOffer?: (id:string,kind:DealKind,terms:MarketTerms)=>void;
+  onMarketRespond?: (id:string,response:'accept'|'reject'|'counter',terms?:MarketTerms)=>void;
+  onMarketOption?: (id:string)=>void;
   career: Career;
   detailed?: DetailedCareer | null;
   active?: boolean;
+  commercialLocked?: boolean;
+  onSignCommercial?: (kind: CommercialKind, profile: CommercialProfile) => void;
+  onTicketPrice?: (price: number) => void;
+  onMembershipPlan?: (plan: MembershipPlan) => void;
   onActivate: () => void;
   onWatchlist: (id: string) => void;
   onTransfer: (id: string, amount: number) => void;
@@ -62,7 +78,7 @@ function transferBlock(preview: TransferPreview, ownPlayer: boolean, active: boo
   return null;
 }
 
-export default function MarketScreen({ calendar, career, detailed, active = false, onActivate, onWatchlist, onTransfer, financeOnly = false }: MarketScreenProps & { financeOnly?: boolean }) {
+export default function MarketScreen({ calendar, career, detailed, active = false, commercialLocked = false, onSignCommercial, onTicketPrice, onMembershipPlan, onActivate, onWatchlist, onTransfer, onMarketOffer, onMarketRespond, onMarketOption, financeOnly = false }: MarketScreenProps & { financeOnly?: boolean }) {
   const overallValue = (player: Player) => detailed?.simulationModel === 'attributes-1' ? playerOverall(player) : player.overall;
   const [search, setSearch] = useState('');
   const [position, setPosition] = useState<Position | ''>('');
@@ -79,13 +95,20 @@ export default function MarketScreen({ calendar, career, detailed, active = fals
   const opener = useRef<HTMLButtonElement | null>(null);
   const managed = Boolean(calendar || detailed?.management);
   const managedClubId = career.managedClubId;
+  const living = calendar?.living?.clubs[managedClubId];
+  const [ticketInput, setTicketInput] = useState(() => living ? String(living.commercial.ticketPrice) : '');
+  const [commercialError, setCommercialError] = useState('');
+  const ticketPrice = Number(ticketInput);
+  const ticketValid = ticketInput.trim() !== '' && Number.isSafeInteger(ticketPrice) && ticketPrice >= 0;
+  const commercialBlocked = active || commercialLocked;
+  useEffect(() => { setTicketInput(living ? String(living.commercial.ticketPrice) : ''); }, [managedClubId, living?.commercial.ticketPrice]);
   const manager = (calendar?.humanManagers ?? detailed?.humanManagers)?.find(item => item.clubId === managedClubId);
-  const actor = manager ? { managerId: manager.id, clubId: manager.clubId } : undefined;
+  const actor = manager && manager.clubId !== null ? { managerId: manager.id, clubId: manager.clubId } : undefined;
   const finance = calendar ? calendarClubFinance(calendar, managedClubId) : managed && detailed ? clubFinance(detailed, managedClubId) : null;
   const economy = calendar?.management.economy ?? detailed?.management?.economy;
   const ledger = economy?.ledger.filter(entry => entry.clubId === managedClubId) ?? [];
   const dynamicClub = economy?.clubs[managedClubId];
-  const entryLabel = { transfer: 'Transferência', ticket: 'Bilheteria', wages: 'Folha salarial', prize: 'Premiação', reputation: 'Reputação', capacity: 'Capacidade do estádio' } as const;
+  const entryLabel = { transfer: 'Transferência', ticket: 'Bilheteria', wages: 'Folha salarial', prize: 'Premiação', reputation: 'Reputação', capacity: 'Capacidade do estádio', commercial: 'Contrato comercial', membership: 'Sócio-torcedor' } as const;
   const allPlayers: MarketRow[] = calendar ? calendarMarketPlayers(calendar) : managed && detailed ? marketPlayers(detailed) : career.clubs.flatMap(club =>
     club.players.map(player => ({ club, player, value: null, salary: null,
       status: player.sourceStarter ? 'Titular' as const : 'Reserva' as const, watched: false })));
@@ -146,6 +169,7 @@ export default function MarketScreen({ calendar, career, detailed, active = fals
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Não foi possível finalizar a transferência.'); }
   }
 
+  if (calendar?.market && !financeOnly && actor && onMarketOffer && onMarketRespond && onMarketOption) return <MarketContractsPanel career={calendar} actor={actor} locked={commercialBlocked} onOffer={onMarketOffer} onRespond={onMarketRespond} onOption={onMarketOption} onWatchlist={onWatchlist} />;
   return <RetroPanel title={financeOnly ? 'Finanças' : 'Mercado'} className="market-screen">
     <div className="market-notice">
       <p><strong>Economia simulada provisória.</strong> A fonte não informa valores de mercado, salários ou agentes livres. As finanças da gestão são simulações, não dados reais.</p>
@@ -156,7 +180,8 @@ export default function MarketScreen({ calendar, career, detailed, active = fals
       <h3 id="finance-heading">Gestão e extrato financeiro</h3>
       <dl className="club-facts"><div><dt>Saldo disponível</dt><dd>{money.format(finance.cash)}</dd></div>
         <div><dt>Folha mensal de referência</dt><dd>{money.format(finance.wageBill)}</dd></div>
-        {dynamicClub && <><div><dt>Reputação dinâmica</dt><dd>{number.format(dynamicClub.reputation)} / 10</dd></div>
+        {living && <div><dt>Reputação do clube</dt><dd>{number.format(living.reputation.value)} / 100</dd></div>}
+        {dynamicClub && <>{!living && <div><dt>Reputação dinâmica</dt><dd>{number.format(dynamicClub.reputation)} / 10</dd></div>}
           <div><dt>Capacidade atual do estádio</dt><dd>{number.format(dynamicClub.stadiumCapacity)}</dd></div></>}
       </dl>
       {economy ? <>
@@ -171,6 +196,49 @@ export default function MarketScreen({ calendar, career, detailed, active = fals
           ]} />
         {!ledger.length && <p>Ainda não há lançamentos. O saldo inicial vem do patrimônio-base do elenco.</p>}
       </> : <p className="table-help">Carreira anterior: economia histórica de transferências preservada, sem cobranças retroativas por rodada.</p>}
+    </section>}
+    {financeOnly && calendar && living && <section className="management-finances" aria-labelledby="commercial-heading">
+      <h3 id="commercial-heading">Comercial, ingresso e sócio-torcedor</h3>
+      {commercialBlocked && <p role="status">Aguarde a conclusão da sessão ou pause o avanço do calendário para alterar a gestão comercial.</p>}
+      {commercialKinds.map(kind => {
+        const offers = commercialOffers(calendar, managedClubId, kind);
+        const contract = living.commercial.contracts.find(item => item.kind === kind && item.startYear <= calendar.seasonYear && item.endYear >= calendar.seasonYear);
+        return <section key={kind} aria-label={kindLabels[kind]}>
+          <h4>{kindLabels[kind]}</h4>
+          {kind === 'tv' && <p className="table-help">Escolha do perfil financeiro de TV/transmissão. Direitos coletivos são preservados: uma cota coletiva não representa uma emissora exclusiva.</p>}
+          {contract && <p>Contrato vigente: {profileLabels[contract.profile]} · {contract.startYear}–{contract.endYear} · fixo anual {money.format(contract.fixedAnnual)} · bônus por título {money.format(contract.bonusTitle)}, G4 {money.format(contract.bonusTop4)}, acesso {money.format(contract.bonusPromotion)} · meta assinada {contract.targetPosition}º lugar · multa por meta não atingida {money.format(contract.failurePenalty)}.</p>}
+          {offers.length ? <RetroTable caption={`Três perfis comerciais de ${kindLabels[kind]}; valores simulados em reais`} rows={offers} rowKey={item => item.id} columns={[
+            { key: 'profile', label: 'Perfil', value: item => profileLabels[item.profile] },
+            { key: 'duration', label: 'Duração', value: item => `${item.endYear - item.startYear + 1} ano(s) · ${item.startYear}–${item.endYear}` },
+            { key: 'fixed', label: 'Fixo anual', numeric: true, value: item => item.fixedAnnual, render: item => money.format(item.fixedAnnual) },
+            { key: 'title', label: 'Bônus título', numeric: true, value: item => item.bonusTitle, render: item => money.format(item.bonusTitle) },
+            { key: 'top4', label: 'Bônus G4', numeric: true, value: item => item.bonusTop4, render: item => money.format(item.bonusTop4) },
+            { key: 'promotion', label: 'Bônus acesso', numeric: true, value: item => item.bonusPromotion, render: item => money.format(item.bonusPromotion) },
+            { key: 'target', label: 'Meta assinada', value: item => `${item.targetPosition}º lugar` },
+            { key: 'penalty', label: 'Multa por meta', numeric: true, value: item => item.failurePenalty, render: item => money.format(item.failurePenalty) },
+            { key: 'sign', label: 'Contrato', value: item => item.profile, render: item => <button type="button" disabled={commercialBlocked || !onSignCommercial || !!contract} onClick={() => {
+              if (window.confirm(`Assinar ${kindLabels[kind]} — perfil ${profileLabels[item.profile]} por ${item.endYear - item.startYear + 1} ano(s)? Fixo anual ${money.format(item.fixedAnnual)}; bônus título ${money.format(item.bonusTitle)}, G4 ${money.format(item.bonusTop4)}, acesso ${money.format(item.bonusPromotion)}; meta ${item.targetPosition}º lugar, multa por meta ${money.format(item.failurePenalty)}. Os termos assinados ficam preservados.`)) onSignCommercial?.(kind, item.profile);
+            }} aria-label={`Assinar ${kindLabels[kind]}, perfil ${profileLabels[item.profile]}`}>{contract ? 'Contrato vigente' : 'Assinar'}</button> },
+          ]} /> : !contract && <p className="muted">Nenhuma oferta disponível no momento.</p>}
+        </section>;
+      })}
+      <form className="market-offer" onSubmit={event => {
+        event.preventDefault();
+        if (commercialBlocked || !onTicketPrice) return;
+        if (!ticketValid) { setCommercialError('Informe um ingresso em reais inteiros, maior ou igual a zero.'); return; }
+        setCommercialError(''); onTicketPrice(ticketPrice);
+      }}>
+        <label htmlFor="commercial-ticket">Ingresso (R$)</label>
+        <input id="commercial-ticket" type="number" min="0" step="1" required disabled={commercialBlocked || !onTicketPrice} value={ticketInput} onChange={event => { setTicketInput(event.target.value); setCommercialError(''); }} aria-describedby="commercial-ticket-note" />
+        <p id="commercial-ticket-note" className="table-help">Valor atual: {money.format(living.commercial.ticketPrice)}. Recomendado: {money.format(recommendedTicket(calendar, managedClubId))}. O preço é livre; não há previsão de público nesta tela.</p>
+        <button type="submit" disabled={commercialBlocked || !onTicketPrice || !ticketValid}>Aplicar ingresso</button>
+      </form>
+      <fieldset disabled={commercialBlocked || !onMembershipPlan}>
+        <legend>Estratégia de sócio-torcedor</legend>
+        <p className="table-help">Planos do clube, não patrocinadores. Atual: {membershipLabels[living.commercial.membership]}.</p>
+        {(['popular', 'balanced', 'premium'] as const).map(plan => <button key={plan} type="button" aria-pressed={living.commercial.membership === plan} onClick={() => onMembershipPlan?.(plan)}>{membershipLabels[plan]}</button>)}
+      </fieldset>
+      {commercialError && <p className="market-error" role="alert">{commercialError}</p>}
     </section>}
     <div className="market-quick-filters">
       <div className="market-field market-search-field"><label htmlFor="market-search">Pesquisar jogador</label>
@@ -229,7 +297,7 @@ export default function MarketScreen({ calendar, career, detailed, active = fals
           rowClass={row => row.player.id === selectedId ? 'market-selected-row' : ''}
           defaultSort={{ key: 'name', direction: 'asc' }}
           columns={[
-            { key: 'name', label: 'Nome', value: row => row.player.name, render: row => <button type="button" className="market-player-name" onClick={event => openPlayer(row, event.currentTarget)} aria-controls="market-player-sheet" aria-expanded={selectedId === row.player.id}>{row.player.name}</button> },
+            { key: 'name', label: 'Nome', value: row => row.player.name, render: row => <button type="button" className="market-player-name" onClick={event => openPlayer(row, event.currentTarget)} aria-controls="market-player-sheet" aria-expanded={selectedId === row.player.id}>{row.player.name}<PlayerStar level={calendar?.living?.stars[row.player.id]?.level} /></button> },
             { key: 'position', label: 'Posição', value: row => POSITIONS[row.player.position] },
             { key: 'age', label: 'Idade', numeric: true, value: row => row.player.age },
             { key: 'club', label: 'Clube', value: row => row.club.name, render: row => <ClubName club={row.club} /> },
@@ -250,7 +318,7 @@ export default function MarketScreen({ calendar, career, detailed, active = fals
       </div>
       {selected && <aside id="market-player-sheet" className="market-sheet" aria-labelledby="market-player-title" onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); closePlayer(); } }}>
         <div className="market-sheet-heading">
-          <h3 id="market-player-title" ref={sheetHeading} tabIndex={-1}>{selected.player.name}</h3>
+          <h3 id="market-player-title" ref={sheetHeading} tabIndex={-1}>{selected.player.name}<PlayerStar level={calendar?.living?.stars[selected.player.id]?.level} /></h3>
           <button type="button" onClick={closePlayer} aria-label="Fechar ficha do jogador">Fechar</button>
         </div>
         <div className="market-sheet-body">

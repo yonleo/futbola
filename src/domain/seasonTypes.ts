@@ -17,7 +17,7 @@ export interface SeasonHistoryEntry {
   competitions: {
     competitionId: string;
     name: string;
-    format: 'league' | 'cup';
+    format: NonNullable<Competition['format']>;
     championId: string;
     runnerUpId?: string;
     table?: Standing[];

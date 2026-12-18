@@ -1,11 +1,13 @@
 import { MENTALITY_MODIFIERS, STYLE_MODIFIERS, FORMATION_MODIFIERS, MATCH_BALANCE } from './matchBalance';
 import type { Attributes, Player } from './types';
 import type { Position } from './types';
+import { gridSlots, formationAnchors } from './formations';
 
 export type TacticalMentality = 'ultraDefensive' | 'defensive' | 'balanced' | 'attacking' | 'ultraAttacking';
 export type PlayStyle = 'possession' | 'tikiTaka' | 'counter' | 'buildUp' | 'longBall' | 'highPress' | 'lowBlock';
 export type Formation = '4-4-2' | '4-3-3' | '4-2-3-1' | '3-5-2' | '5-3-2';
-export interface Tactics { mentality: TacticalMentality; style: PlayStyle; formation: Formation }
+export interface Tactics { mentality: TacticalMentality; style: PlayStyle; formation: Formation; gridFormation?: string; anchors?: string[] }
+export function hasGridTactics(tactics: Tactics): boolean { return tactics.gridFormation !== undefined || tactics.anchors !== undefined; }
 export interface FormationSlot { position: Position; x: number; y: number }
 
 export const TACTICAL_MENTALITIES: Record<TacticalMentality, string> = {
@@ -85,6 +87,17 @@ export function validateTactics(value: unknown): Tactics {
   return { mentality: candidate.mentality as TacticalMentality, style: candidate.style as PlayStyle, formation: candidate.formation as Formation };
 }
 
+export function validateGridTactics(value: unknown): Tactics {
+  const base = validateTactics(value), candidate = value as Tactics;
+  if (candidate.gridFormation === undefined && candidate.anchors === undefined) return {...base,gridFormation:base.formation};
+  const name = candidate.gridFormation ?? base.formation;
+  const anchors = formationAnchors(name,candidate.anchors);
+  return {...base,gridFormation:name,...(candidate.anchors ? {anchors} : {})};
+}
+export function tacticalSlots(tactics: Tactics): readonly FormationSlot[] {
+  return hasGridTactics(tactics) ? gridSlots(tactics.gridFormation ?? tactics.formation,tactics.anchors) : FORMATIONS[tactics.formation];
+}
+
 export interface TacticalModifiers {
   possession: number; volume: number; quality: number; exposure: number; passes: number;
   accuracy: number; fouls: number; stamina: number; pressure: number;
@@ -100,7 +113,7 @@ export interface TacticalModifiers {
 /** Combina escolhas sem RNG; teto/piso limitam a acumulação das três camadas. */
 export function tacticalModifiers(tactics: Tactics): TacticalModifiers {
   const { mentality, style, formation } = validateTactics(tactics);
-  const mental = MENTALITY_MODIFIERS[mentality], plan = STYLE_MODIFIERS[style], shape = FORMATION_MODIFIERS[formation];
+  const mental = MENTALITY_MODIFIERS[mentality], plan = STYLE_MODIFIERS[style], shape = hasGridTactics(tactics) ? {} : FORMATION_MODIFIERS[formation];
   const result = {} as TacticalModifiers;
   for (const key of Object.keys(mental) as (keyof TacticalModifiers)[]) {
     result[key] = Math.max(MATCH_BALANCE.modifierMin, Math.min(MATCH_BALANCE.modifierMax, mental[key] * plan[key] * (shape[key] ?? 1)));

@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { calendarDataset } from '../helpers/calendarDataset';
+import { advanceCalendarToMatch, finishCalendarMatchdayUI } from './calendarDecisions';
 
 async function save(page: Page) {
   const pending = page.waitForEvent('download');
@@ -25,9 +26,10 @@ test('temporadas: virada explícita, base, histórico e save continuam na tempor
   await page.locator('input[name=club]').first().check();
   await page.getByRole('button', { name: 'Iniciar carreira', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Avançar para Temporada 2028', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Avançar Calendário', exact: true }).click();
+  await advanceCalendarToMatch(page);
   await expect(page.getByRole('button', { name: 'Simular partidas da data', exact: true })).toBeVisible({ timeout: 30000 });
   await page.getByRole('button', { name: 'Simular partidas da data', exact: true }).click();
+  await finishCalendarMatchdayUI(page);
   const next = page.getByRole('button', { name: 'Avançar para Temporada 2028', exact: true });
   await expect(next).toBeVisible();
   page.once('dialog', dialog => dialog.dismiss());
@@ -62,7 +64,7 @@ test('temporadas: virada explícita, base, histórico e save continuam na tempor
   await page.setViewportSize({ width: 375, height: 812 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: test.info().outputPath('season-history-375.png'), fullPage: true });
-  await page.getByRole('button', { name: 'Avançar Calendário', exact: true }).click();
+  await advanceCalendarToMatch(page);
   await expect(page.getByRole('button', { name: 'Jogar rodada', exact: true })).toBeVisible({ timeout: 30000 });
   expect(errors).toEqual([]);
 });

@@ -3,13 +3,25 @@ import type { CalendarCareer, CalendarOptions, CalendarActor, CalendarMatchday, 
 import type { Dataset, ModernDataset, Club, Player } from './types';
 import type { MatchCommand } from './detailedTypes';
 import { autoLineup, validateLineup } from './game';
-import { DEFAULT_TACTICS, validateTactics } from './tactics';
+import { DEFAULT_TACTICS, validateTactics, validateGridTactics, hasGridTactics } from './tactics';
+import { autoLineupForFormation } from './formations';
+import { initializeProfessional, addProfessionalHuman, professionalMatch, professionalDay, professionalPause } from './managerCareer';
+import { employedManagers } from './calendarTypes';
 import { ATTRIBUTE_NAMES, calculateOverall, getPlayerAttributes } from './attributes';
 import { developPlayer, TRAINING_FOCI, type TrainingFocus } from './development';
 import { recoverPlayerEnergy } from './energy';
-import { hash } from './random';
+import { hash, random } from './random';
+import { initializeStaff, staffFor, staffAttribute, staffDaily } from './staff';
+import { injuryStatus, advanceMedicalRecord, rollInjury, applyInjury, authorizeSacrifice } from './injuries';
+import { initializeMarket, marketProjectedClubs, contractWages, marketValue } from './contracts';
+import { processMarketDay, recordMarketMinutes } from './negotiation';
+import { planAIMarket } from './aiMarket';
+import { mentoringAllowed } from './satisfaction';
+import { initializeLivingClub, collectLivingPerformance, settleLivingSeason, prepareHumanCommercial } from './commercial';
+import { mentorshipMultiplier, starOffFieldMultiplier } from './stars';
 import { addDays, daysBetween, isValidDate, validateSeasonWindow } from './dates';
-import { buildCompetitionPlan, advanceCompetitions, resolveShootout } from './competitions';
+import { buildCompetitionPlan, advanceCompetitions, resolveShootout, buildContinentalCompetitions } from './competitions';
+import { initializeNationalTeams, advanceNationalTeams, onInternationalDuty } from './nationalTeams';
 import { startDetailedMatch } from './matchEngine';
 import { decideRound, finishRound, stepMinute, resumeRound } from './roundSimulator';
 import { playerSalary, playerValue } from './management';
@@ -20,7 +32,7 @@ export type { CalendarCareer, CalendarOptions, CalendarActor, CalendarMatchday, 
 export const isCalendarCareer = (value: unknown): value is CalendarCareer => !!value && typeof value === 'object' && 'architectureVersion' in value && value.architectureVersion === 'calendar-1';
 const precise = (n: number) => Math.round(n * 1e6) / 1e6;
 function manager(c: CalendarCareer, actor: CalendarActor) {
-  const m = c.humanManagers.find(m => m.id === actor?.managerId && m.clubId === actor.clubId);
+  const m = employedManagers(c).find(m => m.id === actor?.managerId && m.clubId === actor.clubId);
   if (!m)
     throw new Error('Treinador não autorizado.');
   return m;
@@ -30,6 +42,10 @@ export function appendCalendarTransition(c: CalendarCareer, t: CalendarTransitio
   while (seasonStart >= 0 && c.transitions[seasonStart].type !== 'nextSeason') seasonStart--;
   if (c.transitions.length - seasonStart - 1 >= 20000)
     throw new Error('Limite de transições atingido.');
+  if (c.market) {
+    const deals = c.market.signedDeals.filter(d=>d.signedSequence===c.transitions.length);
+    if (deals.length) t = {...t,marketDeals:structuredClone(deals)};
+  }
   c.transitions.push(structuredClone(t));
   return c;
 }
@@ -39,7 +55,8 @@ function assertNoDecision(c: CalendarCareer) {
 }
 
 export function createCalendarCareer(dataset: Dataset | ModernDataset, clubId: string, seed: number, name = 'Treinador solo', options: CalendarOptions = {
-}): CalendarCareer {
+}, rulesVersion?: CalendarCareer['origin']['rulesVersion']): CalendarCareer {
+  if (rulesVersion !== undefined && rulesVersion !== 'living-club-1' && rulesVersion !== 'market-contracts-1' && rulesVersion !== 'manager-career-1' && rulesVersion !== 'staff-injuries-1' && rulesVersion !== 'global-competitions-1') throw new Error('Regras da carreira inválidas.');
   const competitions = structuredClone(dataset.competitions ?? (dataset.schemaVersion === 1 ? [{
     ...dataset.competition,
     tier: 1,
@@ -99,7 +116,10 @@ export function createCalendarCareer(dataset: Dataset | ModernDataset, clubId: s
     transferWindows,
     events
   };
-  const plan = buildCompetitionPlan(competitions, year, start, end, seed >>> 0), players = Object.fromEntries(ids.map(id => [id, {
+  const global = rulesVersion === 'global-competitions-1';
+  const generated = global ? buildContinentalCompetitions(competitions, clubs, year, seed >>> 0) : [];
+  const activeCompetitions = [...competitions, ...generated];
+  const plan = buildCompetitionPlan(activeCompetitions, year, start, end, seed >>> 0, global ? {global:true} : undefined), players = Object.fromEntries(ids.map(id => [id, {
     energy: 100,
     goals: 0,
     assists: 0,
@@ -108,7 +128,7 @@ export function createCalendarCareer(dataset: Dataset | ModernDataset, clubId: s
     suspendedGames: 0,
     yellowCycle: 0
   }]));
-  return {
+  const career: CalendarCareer = {
     schemaVersion: 4,
     architectureVersion: 'calendar-1',
     engineVersion: 'detailed-1',
@@ -119,7 +139,8 @@ export function createCalendarCareer(dataset: Dataset | ModernDataset, clubId: s
       competitions,
       seed: seed >>> 0,
       humanManagers: structuredClone(humanManagers),
-      options: normalized
+      options: normalized,
+      ...(rulesVersion ? { rulesVersion } : {})
     },
     seasonYear: year,
     currentDate: start,
@@ -130,7 +151,7 @@ export function createCalendarCareer(dataset: Dataset | ModernDataset, clubId: s
     results: {
     },
     players,
-    disciplineByCompetition: Object.fromEntries(competitions.map(c => [c.id, Object.fromEntries(ids.map(id => [id, {
+    disciplineByCompetition: Object.fromEntries(activeCompetitions.map(c => [c.id, Object.fromEntries((global ? clubs.filter(club=>c.clubIds.includes(club.id)).flatMap(club=>club.players.map(p=>p.id)) : ids).map(id => [id, {
       suspendedGames: 0,
       yellowCycle: 0
     }]))])),
@@ -166,10 +187,16 @@ export function createCalendarCareer(dataset: Dataset | ModernDataset, clubId: s
     acknowledgedEvents: [],
     transitions: []
   };
+  if (rulesVersion) initializeLivingClub(career);
+  if (rulesVersion === 'market-contracts-1' || rulesVersion === 'manager-career-1' || rulesVersion === 'staff-injuries-1' || global) initializeMarket(career);
+  if (rulesVersion === 'manager-career-1' || rulesVersion === 'staff-injuries-1' || global) initializeProfessional(career);
+  if (rulesVersion === 'staff-injuries-1' || global) { initializeStaff(career); career.medical={model:'staff-injuries-1',players:Object.fromEntries(ids.map(id=>[id,{history:[]}]))}; }
+  if (global) { career.global={model:'global-competitions-1',competitions:generated,postponements:[]}; initializeNationalTeams(career); }
+  return career;
 }
 
 export const calendarBaseClubs = (c: CalendarCareer) => c.seasonState?.baseClubs ?? c.origin.clubs;
-export const calendarCompetitions = (c: CalendarCareer) => c.seasonState?.competitions ?? c.origin.competitions;
+export const calendarCompetitions = (c: CalendarCareer) => c.seasonState?.competitions ?? (c.global ? [...c.origin.competitions,...c.global.competitions] : c.origin.competitions);
 export const calendarOptions = (c: CalendarCareer) => c.seasonState?.options ?? c.origin.options;
 export const calendarFinancialPlayers = (c: CalendarCareer): Map<string, Player> => new Map([
   ...c.origin.clubs.flatMap(x => x.players.map(p => [p.id, p] as const)),
@@ -182,11 +209,12 @@ export function calendarCurrentClubs(c: CalendarCareer, cutoff?: {
 }): Club[] {
   if (cutoff && cutoff.date < c.seasonStartDate)
     throw new Error('Consulte o histórico compacto para temporadas anteriores.');
-  const clubs = calendarBaseClubs(c).map(x => ({
+  let clubs = calendarBaseClubs(c).map(x => ({
     ...x,
     players: [...x.players]
   }));
-  for (const t of c.management.transfers) {
+  if (c.market) clubs = marketProjectedClubs(c, clubs, cutoff);
+  for (const t of c.market ? [] : c.management.transfers) {
     if (t.date < c.seasonStartDate) continue;
     if (cutoff && (t.date > cutoff.date || t.date === cutoff.date && t.sequence > (cutoff.sequence ?? Number.MAX_SAFE_INTEGER)))
       continue;
@@ -201,7 +229,7 @@ export function calendarCurrentClubs(c: CalendarCareer, cutoff?: {
   }
   return clubs.map(club => ({
     ...club,
-    reputation: c.management.economy.clubs[club.id].reputation,
+    reputation: c.living ? c.living.clubs[club.id].reputation.value / 10 : c.management.economy.clubs[club.id].reputation,
     capacity: c.management.economy.clubs[club.id].stadiumCapacity,
     players: club.players.map(p => {
       const attributes = c.attributeDevelopment.players[p.id].attributes;
@@ -210,17 +238,35 @@ export function calendarCurrentClubs(c: CalendarCareer, cutoff?: {
         individualAttributes: {
           ...attributes
         },
-        overall: calculateOverall(attributes, p.position)
+        overall: calculateOverall(attributes, p.position),
+        ...(c.living ? { starStatus: c.living.stars[p.id]?.level ?? 'none' } : {})
       };
     })
   }));
 }
 
 export function calendarNextFixture(c: CalendarCareer, clubId = c.humanManagers[0].clubId) {
-  return c.fixtures.filter(f => !c.results[f.id] && [f.homeId, f.awayId].includes(clubId)).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))[0];
+  return c.fixtures.filter(f => clubId !== null && !c.results[f.id] && [f.homeId, f.awayId].includes(clubId)).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))[0];
 }
 
+export function calendarSeasonCompleted(c: CalendarCareer): boolean {
+  return c.competitionStates.every(s=>s.completed) && (!c.international || c.international.states.every(s=>s.completed));
+}
 export function calendarPauseReason(c: CalendarCareer): CalendarPauseReason | null {
+  const careerDecision = c.professional ? professionalPause(c) : null;
+  if (careerDecision) return careerDecision;
+  if (c.professional) {
+    for (const n of c.market?.negotiations ?? []) {
+      const clubId = n.stage === 'human_seller' ? n.sellerClubId : n.stage === 'counter' || n.stage === 'auction' && n.auctionCanImprove && !n.improved && !!n.warningDeadline && c.currentDate < n.warningDeadline ? n.buyerClubId : null;
+      const ownerId = n.stage === 'human_seller' ? n.sellerManagerId : n.buyerManagerId;
+      const human = c.humanManagers.find(m=>m.clubId !== null && m.clubId === clubId && m.id === ownerId);
+      if (human) return {type:'decision',date:c.currentDate,label:'Negociação aguardando decisão.',eventId:`negotiation:${n.id}`,managerId:human.id,decisionKind:'market'};
+    }
+  }
+  const notice = c.market?.notices.find(n => n.date <= c.currentDate && c.humanManagers.some(m => m.clubId === n.clubId && (!c.professional || n.managerId === m.id)) && !c.acknowledgedEvents.includes(n.id));
+  if (notice) return {type:'decision',date:c.currentDate,label:notice.label,eventId:notice.id,...(c.professional ? {managerId:c.humanManagers.find(m=>m.clubId===notice.clubId)!.id,decisionKind:undefined} : {})};
+  const postponed=c.global?.postponements.find(p=>p.from<=c.currentDate&&!c.acknowledgedEvents.includes(p.id)&&c.humanManagers.some(m=>m.clubId!==null&&p.clubIds.includes(m.clubId)));
+  if(postponed)return {type:'decision',date:c.currentDate,label:postponed.reason,eventId:postponed.id};
   const event = calendarOptions(c).events.find(e => e.date <= c.currentDate && e.requiresDecision && !c.acknowledgedEvents.includes(e.id));
   if (event)
     return {
@@ -229,7 +275,7 @@ export function calendarPauseReason(c: CalendarCareer): CalendarPauseReason | nu
       label: event.label,
       eventId: event.id
     };
-  if (c.fixtures.some(f => f.date === c.currentDate && !c.results[f.id] && c.humanManagers.some(m => [f.homeId, f.awayId].includes(m.clubId))))
+  if (c.fixtures.some(f => f.date === c.currentDate && !c.results[f.id] && c.humanManagers.some(m => m.clubId !== null && [f.homeId, f.awayId].includes(m.clubId))))
     return {
       type: 'matchday',
       date: c.currentDate,
@@ -237,7 +283,7 @@ export function calendarPauseReason(c: CalendarCareer): CalendarPauseReason | nu
     };
   if (c.currentDate === c.seasonEndDate && !c.competitionStates.every(s => s.completed) && !c.fixtures.some(f => f.date === c.currentDate && !c.results[f.id]))
     throw new Error('Temporada incompleta no limite da agenda.');
-  if (c.competitionStates.every(s => s.completed))
+  if (calendarSeasonCompleted(c))
     return {
       type: 'finished',
       date: c.currentDate,
@@ -269,8 +315,8 @@ export function startCalendarMatchday(c: CalendarCareer): CalendarMatchday {
     round: daysBetween(c.seasonStartDate, c.currentDate) + 1,
     minute: 0,
     status: 'playing',
-    managedClubId: c.humanManagers[0].clubId,
-    humanManagers: structuredClone(c.humanManagers),
+    managedClubId: c.humanManagers[0].clubId ?? '',
+    humanManagers: employedManagers(c),
     careerFingerprint: calendarFingerprint(c),
     matches: fixtures.map(f => {
       for (const id of [f.homeId, f.awayId]) {
@@ -282,13 +328,15 @@ export function startCalendarMatchday(c: CalendarCareer): CalendarMatchday {
         const club = clubs.find(x => x.id === id)!;
         return {
           ...club,
-          players: club.players.filter(p => c.disciplineByCompetition[f.competitionId][p.id].suspendedGames === 0)
+          players: club.players.filter(p => (c.disciplineByCompetition[f.competitionId][p.id]?.suspendedGames ?? 0) === 0 && medicallyAvailable(c,p.id,id,f.id))
         };
       }, home = eligible(f.homeId), away = eligible(f.awayId);
       const homeManager = c.humanManagers.find(m => m.clubId === home.id), awayManager = c.humanManagers.find(m => m.clubId === away.id);
+      const profile = (clubId:string) => c.professional?.profiles[c.professional.clubManagers[clubId]];
+      const tactics = (clubId:string,m:typeof homeManager) => m ? c.managerStates[m.id].tactics : c.professional ? validateGridTactics({...DEFAULT_TACTICS,gridFormation:profile(clubId)!.preferredFormation,style:profile(clubId)!.preferredStyle,mentality:profile(clubId)!.preferredMentality}) : DEFAULT_TACTICS;
       const lineup = (club: Club, m: typeof homeManager) => {
         const picked = m ? c.managerStates[m.id].lineup : [];
-        return picked.length === 11 && !validateLineup(club, picked) ? picked : autoLineup(club);
+        return picked.length === 11 && !validateLineup(club, picked) ? picked : c.professional ? autoLineupForFormation(club.players,tactics(club.id,m).anchors ?? tactics(club.id,m).gridFormation!,[],Object.fromEntries(Object.entries(c.players).map(([id,p])=>[id,p.energy]))) : autoLineup(club);
       };
       return {
         fixtureId: f.id,
@@ -301,19 +349,22 @@ export function startCalendarMatchday(c: CalendarCareer): CalendarMatchday {
           awayAI: !awayManager,
           homeLineup: lineup(home, homeManager),
           awayLineup: lineup(away, awayManager),
-          homeTactics: homeManager ? c.managerStates[homeManager.id].tactics : DEFAULT_TACTICS,
-          awayTactics: awayManager ? c.managerStates[awayManager.id].tactics : DEFAULT_TACTICS
+          homeTactics: tactics(home.id,homeManager),
+          awayTactics: tactics(away.id,awayManager),
+          ...(c.medical ? {medicalContext:calendarMedicalContext(c,f.id)} : {}),
+          ...(c.professional ? {tacticalRules:'manager-career-1' as const,homeManagerProfile:profile(home.id),awayManagerProfile:profile(away.id)} : {})
         })
       };
     })
   };
 }
-function development(c: CalendarCareer, player: Player, minutes: number, rating: number, daily: boolean) {
+function development(c: CalendarCareer, player: Player, minutes: number, rating: number, daily: boolean, teammates: Player[]) {
   const m = c.humanManagers.find(m => m.clubId === player.clubId), focus = m ? c.managerStates[m.id].trainingFocus : 'balanced', seed = hash(`${c.origin.seed}:calendar-development:${c.currentDate}:${player.id}`), context = {
     seed,
     minutes,
     rating,
-    focus
+    focus,
+    ...(c.staff ? {staffTraining:{tacticalBonus:staffFor(c,player.clubId,'assistant_manager') ? staffAttribute(c,player.clubId,'assistant_manager','treinoTatico')/99*.12 : 0,physicalBonus:staffFor(c,player.clubId,'fitness_coach') ? staffAttribute(c,player.clubId,'fitness_coach','condicionamento')/99*.12 : 0}} : {})
   }, base = getPlayerAttributes(player), full = getPlayerAttributes(developPlayer(player, context).player), zero = getPlayerAttributes(developPlayer(player, {
     ...context,
     minutes: 0,
@@ -322,8 +373,10 @@ function development(c: CalendarCareer, player: Player, minutes: number, rating:
     ...base
   }, lastDelta: Partial<typeof base> = {
   };
+  const mentor = c.living ? mentorshipMultiplier(player, teammates.map(p => ({player:p,level:c.living!.stars[p.id]?.level ?? 'none',eligible:c.market ? mentoringAllowed(c.market.satisfaction[p.id]) : true}))) : 1;
   for (const key of ATTRIBUTE_NAMES) {
-    attributes[key] = precise(Math.max(1, Math.min(99, base[key] + (daily ? (zero[key] - base[key]) / 7 : full[key] - zero[key]))));
+    const delta = daily ? (zero[key] - base[key]) / 7 : full[key] - zero[key];
+    attributes[key] = precise(Math.max(1, Math.min(99, base[key] + delta * (delta > 0 ? mentor : 1))));
     if (attributes[key] !== base[key])
       lastDelta[key] = precise(attributes[key] - base[key]);
   }
@@ -392,7 +445,7 @@ export function commitCalendarMatchday(c: CalendarCareer, round: CalendarMatchda
     const f = c.fixtures.find(f => f.id === match.fixtureId)!, r = structuredClone(match.state.result);
     next.results[f.id] = r;
     const comp = calendarCompetitions(c).find(x => x.id === f.competitionId)!;
-    if (comp.format === 'cup') {
+    if (f.tieId && (comp.format === 'cup' || comp.format === 'group-knockout' || comp.format === 'league-phase-knockout')) {
       const tie = c.competitionStates.flatMap(s => s.ties).find(t => t.id === f.tieId)!;
       const others = tie.fixtureIds.filter(id => id !== f.id);
       if (others.every(id => next.results[id])) {
@@ -407,13 +460,14 @@ export function commitCalendarMatchday(c: CalendarCareer, round: CalendarMatchda
     }
     for (const team of [match.state.home, match.state.away]) {
       for (const p of clubs.find(x => x.id === team.id)!.players) {
-        const d = next.disciplineByCompetition[f.competitionId][p.id];
+        const d = next.disciplineByCompetition[f.competitionId][p.id] ??= {suspendedGames:0,yellowCycle:0};
         if (d.suspendedGames > 0)
           d.suspendedGames--;
       }
       for (const live of Object.values(team.players)) {
-        const p = next.players[live.player.id], a = live.actions, d = next.disciplineByCompetition[f.competitionId][live.player.id];
+        const p = next.players[live.player.id], a = live.actions, d = next.disciplineByCompetition[f.competitionId][live.player.id] ??= {suspendedGames:0,yellowCycle:0};
         p.energy = live.energy;
+        if(next.medical){const record=next.medical.players[live.player.id]??{history:[]};next.medical.players[live.player.id]=live.medical?.injury?applyInjury(record,live.medical.injury):record;if(a.minutes>0)next.medical.players[live.player.id].lastMatchDate=next.currentDate;}
         p.goals += a.goals;
         p.assists += a.assists;
         p.yellowCards += a.yellowCards;
@@ -421,7 +475,7 @@ export function commitCalendarMatchday(c: CalendarCareer, round: CalendarMatchda
         d.yellowCycle += a.yellowCards;
         d.suspendedGames += a.redCards + Math.floor(d.yellowCycle / 3);
         d.yellowCycle %= 3;
-        development(next, live.player, a.minutes, live.rating, false);
+        development(next, live.player, a.minutes, live.rating, false, clubs.find(x=>x.id===team.id)!.players);
       }
       const m = next.humanManagers.find(m => m.clubId === team.id);
       if (m)
@@ -431,14 +485,17 @@ export function commitCalendarMatchday(c: CalendarCareer, round: CalendarMatchda
   const plan = advanceCompetitions({
     fixtures: next.fixtures,
     states: Object.fromEntries(next.competitionStates.map(s => [s.competitionId, s]))
-  }, calendarCompetitions(next), next.results, next.seasonYear, next.seasonStartDate, next.seasonEndDate, next.origin.seed);
+  }, calendarCompetitions(next), next.results, next.seasonYear, next.seasonStartDate, next.seasonEndDate, next.origin.seed, next.global ? {global:true} : undefined);
   next.fixtures = plan.fixtures;
   next.competitionStates = Object.values(plan.states);
   if (next.fixtures.some(f => !next.results[f.id] && f.date <= next.currentDate))
     throw new Error('Nova fase precisa de data posterior.');
+  if (next.market) recordMarketMinutes(next, verified, c);
+  collectLivingPerformance(next, verified);
   calendarMatchEconomy(next, verified.matches.map(m => m.fixtureId), c.results);
   calendarCompetitionPrizes(next);
-  if (next.competitionStates.every(s => s.completed) && !next.management.economy.ledger.some(e => e.id === `wages:${next.currentDate.slice(0, 7)}:${next.origin.clubs[0].id}`))
+  if (calendarSeasonCompleted(next)) settleLivingSeason(next);
+  if (calendarSeasonCompleted(next) && !next.management.economy.ledger.some(e => e.id === `wages:${next.currentDate.slice(0, 7)}:${next.origin.clubs[0].id}`))
     closeCalendarMonth(next, calendarCurrentClubs(next));
   const totals: CalendarCareer['management']['ratingTotals'] = {
   };
@@ -452,6 +509,8 @@ export function commitCalendarMatchday(c: CalendarCareer, round: CalendarMatchda
       t.appearances++;
     }
   next.management.ratingTotals = totals;
+  if(next.medical)for(const match of verified.matches)for(const team of [match.state.home,match.state.away])for(const p of clubs.find(x=>x.id===team.id)!.players){const r=next.medical.players[p.id];if(r?.sacrifice?.fixtureId===match.fixtureId)delete r.sacrifice;}
+  if(next.professional) professionalMatch(next,c,verified);
   return appendCalendarTransition(next, {
     type: 'matchday',
     decisions
@@ -469,12 +528,12 @@ export function resolveCalendarAIDate(c: CalendarCareer): CalendarCareer {
   });
 }
 
-export function advanceDay(c: CalendarCareer): CalendarCareer {
+export function advanceDay(c: CalendarCareer, recordedDeals?: import('./contracts').SignedMarketDeal[]): CalendarCareer {
   assertNoDecision(c);
-  if (c.competitionStates.every(s => s.completed))
+  if (calendarSeasonCompleted(c))
     throw new Error('Temporada encerrada.');
   const resolved = resolveCalendarAIDate(c);
-  if (resolved.competitionStates.every(s => s.completed))
+  if (calendarSeasonCompleted(resolved))
     throw new Error('Conclua a data final da IA antes de avançar; a temporada terminou.');
   if (resolved.fixtures.some(f => f.date === resolved.currentDate && !resolved.results[f.id]))
     throw new Error('Jogue as partidas humanas desta data antes de avançar.');
@@ -488,10 +547,22 @@ export function advanceDay(c: CalendarCareer): CalendarCareer {
     closeCalendarMonth(next, calendarCurrentClubs(next));
   for (const club of calendarCurrentClubs(next))
     for (const p of club.players) {
-      next.players[p.id].energy = recoverPlayerEnergy(p, next.players[p.id].energy, 1);
-      development(next, p, 0, 6, true);
+      const record=next.medical?.players[p.id]??{history:[]};
+      if(next.medical)next.medical.players[p.id]=advanceMedicalRecord(record,tomorrow);
+      const bonus=next.staff&&staffFor(next,club.id,'fitness_coach')?staffAttribute(next,club.id,'fitness_coach','recuperacaoFisica')/99*.15:0;
+      next.players[p.id].energy = recoverPlayerEnergy(p, next.players[p.id].energy, 1,bonus);
+      const nationalDuty=onInternationalDuty(next,p.id,tomorrow);
+      if(!nationalDuty && (!next.medical || injuryStatus(next.medical.players[p.id],tomorrow)!=='out'))development(next, p, 0, 6, true, club.players);
+      if(!nationalDuty && next.medical && injuryStatus(next.medical.players[p.id],tomorrow)==='fit'){const rng=random(hash(`${next.origin.seed}:medical-training:${tomorrow}:${p.id}`));const injury=rollInjury(p.id,club.id,tomorrow,medicalRiskContext(next,p,club.id,'training',tomorrow),rng,`training:${tomorrow}:${p.id}`);if(injury)next.medical.players[p.id]=applyInjury(next.medical.players[p.id]??{history:[]},injury);}
     }
   next.currentDate = tomorrow;
+  if(next.international)advanceNationalTeams(next);
+  if(next.global)postponeUnavailableInternationalFixtures(next);
+  if(calendarSeasonCompleted(next) && next.living && !next.living.settledYears.includes(next.seasonYear))settleLivingSeason(next);
+  if(next.staff)staffDaily(next);
+  if (next.professional) professionalDay(next);
+  if (next.market) { processMarketDay(next,recordedDeals); planAIMarket(next,next.medical?{longTermUnavailableIds:Object.entries(next.medical.players).filter(([,r])=>r.active&&daysBetween(r.active.occurredDate,r.active.returnDate)>=60&&injuryStatus(r,next.currentDate)!=='fit').map(([id])=>id)}:undefined); }
+  if(next.medical)reconcileMedicalPermissions(next);
   return appendCalendarTransition(next, {
     type: 'advanceDay'
   });
@@ -511,6 +582,8 @@ export function setCalendarLineup(c: CalendarCareer, actor: CalendarActor, lineu
   const m = manager(c, actor), club = calendarCurrentClubs(c).find(x => x.id === m.clubId)!, error = validateLineup(club, lineup);
   if (error)
     throw new Error(error);
+  const fixture=calendarNextFixture(c,m.clubId);
+  if(c.medical&&lineup.some(id=>!medicallyAvailable(c,id,m.clubId,fixture?.id)))throw new Error('Atleta afastado ou em transição sem autorização de sacrifício.');
   const next = structuredClone(c);
   next.managerStates[m.id].lineup = [...lineup];
   return appendCalendarTransition(next, {
@@ -521,7 +594,8 @@ export function setCalendarLineup(c: CalendarCareer, actor: CalendarActor, lineu
 }
 
 export function setCalendarTactics(c: CalendarCareer, actor: CalendarActor, tactics: CalendarCareer['managerStates'][string]['tactics']): CalendarCareer {
-  const m = manager(c, actor), valid = validateTactics(tactics), next = structuredClone(c);
+  if(!c.professional && hasGridTactics(tactics))throw new Error('Grade tática exige regras manager-career-1.');
+  const m = manager(c, actor), valid = c.professional ? validateGridTactics(tactics) : validateTactics(tactics), next = structuredClone(c);
   next.managerStates[m.id].tactics = valid;
   return appendCalendarTransition(next, {
     type: 'tactics',
@@ -546,9 +620,13 @@ export function setCalendarFocus(c: CalendarCareer, actor: CalendarActor, focus:
 export function acknowledgeCalendarEvent(c: CalendarCareer, actor: CalendarActor, eventId: string): CalendarCareer {
   manager(c, actor);
   const reason = calendarPauseReason(c);
-  if (reason?.type !== 'decision' || reason.eventId !== eventId)
+  if (reason?.type !== 'decision' || reason.eventId !== eventId || reason.decisionKind === 'employment' || reason.decisionKind === 'notice' || reason.decisionKind === 'market')
     throw new Error('Evento não está pendente.');
   const next = structuredClone(c);
+  const notice = c.market?.notices.find(n => n.id === eventId);
+  if (notice && (notice.clubId !== actor.clubId || c.professional && notice.managerId !== actor.managerId)) throw new Error('Evento privado de outro treinador.');
+  const postponed=c.global?.postponements.find(p=>p.id===eventId);
+  if(postponed&&!postponed.clubIds.includes(actor.clubId))throw new Error('Adiamento de outro clube.');
   next.acknowledgedEvents.push(eventId);
   return appendCalendarTransition(next, {
     type: 'ack',
@@ -562,7 +640,7 @@ export function calendarClubFinance(c: CalendarCareer, clubId: string) {
   const base = calendarFinancialPlayers(c);
   return {
     cash: calendarCash(c, clubId),
-    wageBill: calendarCurrentClubs(c).find(x => x.id === clubId)!.players.reduce((s, p) => s + playerSalary(base.get(p.id)!), 0),
+    wageBill: c.market ? contractWages(c, clubId) : calendarCurrentClubs(c).find(x => x.id === clubId)!.players.reduce((s, p) => s + playerSalary(base.get(p.id)!), 0),
     wageLimit: Math.round(original.players.reduce((s, p) => s + playerSalary(p), 0) * 1.3)
   };
 }
@@ -580,8 +658,8 @@ export function calendarMarketPlayers(c: CalendarCareer) {
     return club.players.map(player => ({
       player,
       club,
-      value: playerValue(base.get(player.id)!),
-      salary: playerSalary(base.get(player.id)!),
+      value: c.market ? marketValue(c, player.id) : playerValue(base.get(player.id)!),
+      salary: c.market ? c.market.contracts[player.id].salaryMonthly : playerSalary(base.get(player.id)!),
       status: lineup.includes(player.id) ? 'Titular' as const : 'Reserva' as const,
       watched: c.management.watchlist.includes(player.id)
     }));
@@ -592,7 +670,9 @@ export function calendarTransferPreview(c: CalendarCareer, playerId: string, act
   const m = manager(c, actor), entry = calendarMarketPlayers(c).find(x => x.player.id === playerId);
   if (!entry)
     throw new Error('Jogador inexistente.');
-  const own = calendarMarketPlayers(c).filter(x => x.club.id === m.clubId), base = calendarFinancialPlayers(c), playerInterest = base.get(playerId)!.overall <= own.reduce((s, p) => s + base.get(p.player.id)!.overall, 0) / own.length + 12;
+  const own = calendarMarketPlayers(c).filter(x => x.club.id === m.clubId), base = calendarFinancialPlayers(c);
+  const starAttraction = c.living ? Math.min(3, own.reduce((sum, p) => sum + (starOffFieldMultiplier(c.living!.stars[p.player.id]?.level ?? 'none') - 1) * 10, 0)) : 0;
+  const playerInterest = base.get(playerId)!.overall <= own.reduce((s, p) => s + base.get(p.player.id)!.overall, 0) / own.length + 12 + starAttraction;
   let clubInterest = entry.club.id !== m.clubId;
   try {
     autoLineup({
@@ -617,6 +697,7 @@ export function calendarTransferPreview(c: CalendarCareer, playerId: string, act
 
 export function finalizeCalendarTransfer(c: CalendarCareer, playerId: string, amount: number, active: boolean, actor: CalendarActor): CalendarCareer {
   const m = manager(c, actor);
+  if (c.market) throw new Error('Use as negociações contratuais para esta carreira.');
   if (active)
     throw new Error('Partida ativa.');
   const preview = calendarTransferPreview(c, playerId, actor);
@@ -680,6 +761,7 @@ export function addCalendarManager(c: CalendarCareer, person: import('./types').
     throw new Error('Clube não participante.');
   const next = structuredClone(c);
   next.humanManagers.push(structuredClone(person));
+  prepareHumanCommercial(next, person.clubId);
   next.managerStates[person.id] = {
     lineup: autoLineup(club),
     tactics: {
@@ -687,6 +769,7 @@ export function addCalendarManager(c: CalendarCareer, person: import('./types').
     },
     trainingFocus: 'balanced'
   };
+  if(next.professional) addProfessionalHuman(next,person);
   return appendCalendarTransition(next, {
     type: 'addManager',
     manager: person
@@ -742,4 +825,89 @@ export function calendarEvents(c: CalendarCareer): CalendarEvent[] {
       type: 'decision'
     });
   return events.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+}
+
+export function medicallyAvailable(c: CalendarCareer, playerId: string, clubId: string, fixtureId?: string): boolean {
+  if(c.international && onInternationalDuty(c,playerId))return false;
+  if(!c.medical)return true;
+  const r=c.medical.players[playerId]??{history:[]}, status=injuryStatus(r,c.currentDate);
+  if(status==='fit')return true;
+  if(status==='out')return false;
+  const human=c.humanManagers.find(m=>m.clubId===clubId);
+  return !!fixtureId && r?.sacrifice?.fixtureId===fixtureId && r.sacrifice.clubId===clubId && (!human || r.sacrifice.managerId===human.id);
+}
+function medicalRiskContext(c: CalendarCareer,p: Player,clubId:string,cause:'contact'|'effort'|'training',exposureDate=c.currentDate) {
+  const record=c.medical?.players[p.id],m=c.humanManagers.find(m=>m.clubId===clubId),t=m?c.managerStates[m.id].tactics:undefined;
+  const attr=(role: 'head_doctor'|'fitness_coach',key:string)=>c.staff&&staffFor(c,clubId,role)?staffAttribute(c,clubId,role,key):0;
+  return {energy:c.players[p.id]?.energy??100,age:p.age,restDays:record?.lastMatchDate?Math.max(0,daysBetween(record.lastMatchDate,exposureDate)):7,intensity:t?.style==='highPress'?1.5:1,prevention:attr('head_doctor','prevencao'),recovery:attr('head_doctor','recuperacao'),loadControl:attr('fitness_coach','controleCarga'),sacrifice:!!record?.sacrifice,recentInjuries:record?.history.filter(i=>daysBetween(i.occurredDate,exposureDate)<=90).length??0,cause};
+}
+function calendarMedicalContext(c:CalendarCareer,fixtureId:string): import('./detailedTypes').MatchMedicalContext {
+  const clubs=calendarCurrentClubs(c);
+  return {rules:'staff-injuries-1',date:c.currentDate,fixtureId,players:Object.fromEntries(clubs.flatMap(club=>club.players.map(p=>{const r=medicalRiskContext(c,p,club.id,'effort');return[p.id,{restDays:r.restDays,recentInjuries:r.recentInjuries,sacrifice:injuryStatus(c.medical?.players[p.id]??{history:[]},c.currentDate)==='doubtful'&&medicallyAvailable(c,p.id,club.id,fixtureId)}]}))),clubs:Object.fromEntries(clubs.map(club=>{const r=medicalRiskContext(c,club.players[0],club.id,'effort');return[club.id,{prevention:r.prevention,recovery:r.recovery,loadControl:r.loadControl}]}))};
+}
+export function reconcileMedicalPermissions(c:CalendarCareer):void {
+  if(!c.medical)return;
+  const owners=new Map(calendarCurrentClubs(c).flatMap(club=>club.players.map(p=>[p.id,club.id] as const)));
+  for(const [id,r] of Object.entries(c.medical.players))if(r.sacrifice){const m=c.humanManagers.find(m=>m.id===r.sacrifice!.managerId);if(owners.get(id)!==r.sacrifice.clubId||m?.clubId!==r.sacrifice.clubId||c.results[r.sacrifice.fixtureId]||injuryStatus(r,c.currentDate)==='fit')delete r.sacrifice;}
+}
+export function setCalendarSacrifice(c:CalendarCareer,actor:CalendarActor,playerId:string,fixtureId:string,enabled:boolean):CalendarCareer {
+  const m=manager(c,actor),club=calendarCurrentClubs(c).find(x=>x.id===m.clubId)!;
+  if(!c.medical||typeof enabled!=='boolean'||!club.players.some(p=>p.id===playerId)||calendarNextFixture(c,m.clubId)?.id!==fixtureId)throw new Error('Autorização médica exige atleta do clube e próxima partida válida.');
+  const next=structuredClone(c),record=next.medical!.players[playerId]??{history:[]};
+  if(enabled)next.medical!.players[playerId]=authorizeSacrifice(record,c.currentDate,m.id,m.clubId,fixtureId);else {delete record.sacrifice;next.medical!.players[playerId]=record;}
+  return appendCalendarTransition(next,{type:'sacrifice',actor,playerId,fixtureId,enabled});
+}
+
+/** Only international absences trigger this exceptional postponement policy. */
+export function postponeUnavailableInternationalFixtures(c:CalendarCareer):void {
+  if(!c.global||!c.international)return;
+  const clubs=calendarCurrentClubs(c);
+  for(const fixture of c.fixtures.filter(f=>f.date===c.currentDate&&!c.results[f.id])) {
+    const sides=[fixture.homeId,fixture.awayId];
+    const unavailable=sides.some(id=>{
+      const club=clubs.find(x=>x.id===id)!;
+      if(!club.players.some(p=>onInternationalDuty(c,p.id)))return false;
+      const available=club.players.filter(p=>!onInternationalDuty(c,p.id)&&injuryStatus(c.medical?.players[p.id]??{history:[]},c.currentDate)!=='out'&&!(c.disciplineByCompetition[fixture.competitionId][p.id]?.suspendedGames??0));
+      return available.filter(p=>p.position==='GK').length<1||available.filter(p=>p.position!=='GK').length<10;
+    });
+    if(!unavailable)continue;
+    let target=addDays(c.currentDate,1);
+    while(target<=c.seasonEndDate&&(sides.some(id=>c.fixtures.some(f=>f.id!==fixture.id&&f.date===target&&[f.homeId,f.awayId].includes(id)))||sides.some(id=>clubs.find(x=>x.id===id)!.players.some(p=>onInternationalDuty(c,p.id,target)))))target=addDays(target,1);
+    if(target>c.seasonEndDate)throw new Error('Não há data livre na temporada para o adiamento internacional.');
+    const from=fixture.date;fixture.date=target;
+    const reason=`Partida adiada de ${from} para ${target}: desfalques de seleção impedem elenco mínimo de 1 goleiro e 10 jogadores de linha.`;
+    c.global.postponements.push({id:`postponed:${fixture.id}:${from}`,fixtureId:fixture.id,from,to:target,reason,clubIds:sides});
+  }
+  c.fixtures.sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id));
+}
+
+/** Session-only pause metadata never becomes a save or changes the match RNG. */
+export function calendarMedicalPause(round:CalendarMatchday): import('./calendarTypes').CalendarMedicalPause|undefined {
+  for(const match of round.matches)for(const team of [match.state.home,match.state.away]){
+    const human=round.humanManagers?.find(m=>m.clubId===team.id);if(!human||!match.state.medicalContext)continue;
+    for(const p of Object.values(team.players))if(p.medical?.substitutionPending&&p.medical.injury&&!(round.acknowledgedMedical??[]).includes(p.medical.injury.id)){
+      const slot=p.medical.injuredSlot;
+      const canSubstitute=team.substitutions<5&&slot!==undefined&&team.lineup[slot]===null&&Object.values(team.players).some(r=>r.status==='bench'&&r.energy>0&&!r.medical?.injury&&(r.player.position==='GK')===(p.player.position==='GK'));
+      return {fixtureId:match.fixtureId,playerId:p.player.id,clubId:team.id,managerId:human.id,minute:match.state.minute,canSubstitute};
+    }
+  }
+  return undefined;
+}
+export function stepCalendarMatchday(round:CalendarMatchday):CalendarMatchday {
+  const pending=calendarMedicalPause(round);
+  if(pending)return {...round,status:'paused',medicalPause:pending};
+  const next={...stepMinute(resumeRound(round)),date:round.date,acknowledgedMedical:round.acknowledgedMedical??[]} as CalendarMatchday;
+  const medicalPause=next.status==='finished'?undefined:calendarMedicalPause(next);
+  return medicalPause?{...next,status:'paused',medicalPause}:{...next,medicalPause:undefined};
+}
+export function finishCalendarMatchday(round:CalendarMatchday):CalendarMatchday {
+  let next=round;
+  while(next.status!=='finished'){next=stepCalendarMatchday(next);if(next.medicalPause)return next;}
+  return next;
+}
+export function acknowledgeCalendarMedicalPause(round:CalendarMatchday):CalendarMatchday {
+  const pause=round.medicalPause??calendarMedicalPause(round);if(!pause)return round;
+  const match=round.matches.find(m=>m.fixtureId===pause.fixtureId)!,team=match.state.home.id===pause.clubId?match.state.home:match.state.away;
+  const injury=team.players[pause.playerId].medical?.injury;
+  return {...round,medicalPause:undefined,acknowledgedMedical:[...(round.acknowledgedMedical??[]),...(injury?[injury.id]:[])]};
 }

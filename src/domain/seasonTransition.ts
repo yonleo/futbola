@@ -1,12 +1,21 @@
 import type { CalendarActor, CalendarCareer, CalendarOptions } from './calendarTypes';
 import type { Club, Competition, Player, Position } from './types';
 import type { AnnualPlayerRecord, SeasonHistoryEntry, SeasonState } from './seasonTypes';
-import { appendCalendarTransition, calendarBaseClubs, calendarCompetitions, calendarCurrentClubs, calendarOptions } from './calendar';
-import { buildCompetitionPlan, leagueStandings } from './competitions';
+import { appendCalendarTransition, calendarBaseClubs, calendarCompetitions, calendarCurrentClubs, calendarOptions, calendarSeasonCompleted } from './calendar';
+import { buildCompetitionPlan, leagueStandings, buildContinentalCompetitions } from './competitions';
+import { resetNationalTeamsSeason } from './nationalTeams';
 import { calculateOverall, generatePlayerAttributes, getPlayerAttributes } from './attributes';
 import { autoLineup } from './game';
 import { hash, random } from './random';
 import { isValidDate } from './dates';
+import { prepareLivingSeason } from './commercial';
+import { processContractDates, processContractGap, marketRoster, registerMarketPlayer } from './contracts';
+import { createSatisfaction } from './satisfaction';
+import { professionalSeason } from './managerCareer';
+import { autoLineupForFormation } from './formations';
+import { staffSeason } from './staff';
+import { staffYouthAdjustment } from './assistantAdvice';
+import { advanceMedicalRecord } from './injuries';
 
 export type { SeasonHistoryEntry, AnnualPlayerRecord, SeasonState } from './seasonTypes';
 export const seasonHistory = (c: CalendarCareer): SeasonHistoryEntry[] => c.seasonState?.history ?? [];
@@ -49,9 +58,9 @@ function pyramidKey(c: Competition, clubs: Club[]): string {
   return JSON.stringify([c.country ?? [...countries][0], c.pyramidId ?? c.id.split(':').slice(0, -1).join(':')]);
 }
 function nextCompetitions(c: CalendarCareer, year: number): Competition[] {
-  const competitions = structuredClone(calendarCompetitions(c));
+  const competitions = structuredClone(calendarCompetitions(c).filter(comp=>!c.global || !comp.generated));
   const groups = new Map<string, Competition[]>();
-  for (const comp of competitions.filter(comp => comp.format !== 'cup')) {
+  for (const comp of competitions.filter(comp => (comp.format ?? 'league') === 'league')) {
     const key = pyramidKey(comp, calendarBaseClubs(c));
     groups.set(key, [...(groups.get(key) ?? []), comp]);
   }
@@ -81,6 +90,14 @@ function nextCompetitions(c: CalendarCareer, year: number): Competition[] {
     if (comp.schedule?.startDate) comp.schedule.startDate = shiftSeasonDate(comp.schedule.startDate, year);
   }
   return competitions;
+}
+/** Same validated membership plan used by the actual transition, without aging or date shifts. */
+export function seasonPromotedClubIds(c: CalendarCareer): Set<string> {
+  const current=calendarCompetitions(c).filter(x=>(x.format??'league')==='league'), planned=nextCompetitions(c,c.seasonYear).filter(x=>(x.format??'league')==='league');
+  return new Set(planned.flatMap(league=>league.format==='cup'?[]:league.clubIds.filter(id=>{
+    const previous=current.find(x=>x.format!=='cup'&&x.clubIds.includes(id));
+    return previous!==undefined && league.tier<previous.tier;
+  })));
 }
 function compactHistory(c: CalendarCareer): SeasonHistoryEntry {
   const records = new Map<string, AnnualPlayerRecord & { ratingSum: number }>();
@@ -126,9 +143,9 @@ function compactHistory(c: CalendarCareer): SeasonHistoryEntry {
     competitions: calendarCompetitions(c).map(comp => {
       const state = c.competitionStates.find(s => s.competitionId === comp.id)!;
       if (!state.championId) throw new Error('Competição concluída sem campeão.');
-      if (comp.format !== 'cup') return { competitionId: comp.id, name: comp.name, format: 'league' as const, championId: state.championId, table: leagueStandings(comp, c.fixtures, c.results) };
+      if ((comp.format ?? 'league') === 'league') return { competitionId: comp.id, name: comp.name, format: 'league' as const, championId: state.championId, table: leagueStandings(comp, c.fixtures, c.results) };
       const final = state.ties.find(t => t.stage === state.stage && t.fixtureIds.length);
-      return { competitionId: comp.id, name: comp.name, format: 'cup' as const, championId: state.championId, runnerUpId: final ? (final.homeId === state.championId ? final.awayId : final.homeId) : undefined };
+      return { competitionId: comp.id, name: comp.name, format: comp.format ?? 'cup', championId: state.championId, runnerUpId: final ? (final.homeId === state.championId ? final.awayId : final.homeId) : undefined };
     }),
     matches: c.fixtures.map(f => {
       const r = c.results[f.id];
@@ -144,8 +161,9 @@ function newgen(c: CalendarCareer, club: Club, index: number, position: Position
   const slug = `${club.id.replace(/[^a-zA-Z0-9-]/g, '-').slice(0, 90)}-${hash(club.id).toString(36)}`;
   const id = `${namespace}:newgen:s${c.seasonYear}:${slug}:${index}`;
   if (id.length > 200) throw new Error('Namespace de atleta gerado excede 200 caracteres; encurte os IDs de origem.');
-  const rng = random(hash(`${c.origin.seed}:${id}`)), level = Math.max(20, Math.min(75, Math.round(30 + club.reputation * 3 + rng() * 10)));
-  const p: Player = { id, clubId: club.id, name: `Atleta gerado ${c.seasonYear}-${hash(club.id).toString(36)}-${index}`, position, side: rng() < .25 ? 'L' : 'R', age: 16 + Math.floor(rng() * 3), country: club.country, potential: 3 + Math.floor(rng() * 8), sourceStarter: false, traits: [], overall: level, attributes: { passing: level, finishing: level, defending: level, goalkeeping: position === 'GK' ? level : 10, stamina: level } };
+  const staff = c.staff ? staffYouthAdjustment(c,club.id) : {qualityBonus:0,potentialBonus:0};
+  const rng = random(hash(`${c.origin.seed}:${id}`)), level = Math.max(20, Math.min(75, Math.round(30 + club.reputation * 3 + rng() * 10 + staff.qualityBonus)));
+  const p: Player = { id, clubId: club.id, name: `Atleta gerado ${c.seasonYear}-${hash(club.id).toString(36)}-${index}`, position, side: rng() < .25 ? 'L' : 'R', age: 16 + Math.floor(rng() * 3), country: club.country, potential: Math.min(10,3 + Math.floor(rng() * 8) + staff.potentialBonus), sourceStarter: false, traits: [], overall: level, attributes: { passing: level, finishing: level, defending: level, goalkeeping: position === 'GK' ? level : 10, stamina: level } };
   p.individualAttributes = generatePlayerAttributes(p, c.origin.seed);
   p.overall = calculateOverall(p.individualAttributes, p.position);
   return p;
@@ -153,22 +171,39 @@ function newgen(c: CalendarCareer, club: Club, index: number, position: Position
 const freshRecord = () => ({ energy: 100, goals: 0, assists: 0, yellowCards: 0, redCards: 0, suspendedGames: 0, yellowCycle: 0 });
 
 export function advanceToNextSeason(c: CalendarCareer): CalendarCareer {
-  if (!c.competitionStates.length || !c.competitionStates.every(s => s.completed) || c.fixtures.some(f => !c.results[f.id]))
+  if (!c.competitionStates.length || !calendarSeasonCompleted(c) || c.fixtures.some(f => !c.results[f.id]))
     throw new Error('Conclua todas as competições antes de virar a temporada.');
   if (c.seasonState?.youth.some(y => y.status === 'pending')) throw new Error('Promova ou dispense os jovens pendentes antes da próxima temporada.');
   if (c.seasonYear >= 3000) throw new Error('Ano máximo do calendário atingido.');
   const next = structuredClone(c), year = c.seasonYear + 1;
   const competitions = nextCompetitions(c, year), options = nextOptions(calendarOptions(c), year);
+  if(next.global){const generated=buildContinentalCompetitions(competitions,calendarCurrentClubs(c),year,c.origin.seed,{competitions:calendarCompetitions(c),fixtures:c.fixtures,results:c.results,champions:Object.fromEntries(c.competitionStates.filter(s=>s.championId).map(s=>[s.competitionId,s.championId!]))});next.global.competitions=generated;competitions.push(...generated);}
   const history = compactHistory(c);
   const state: SeasonState = next.seasonState ?? { model: 'season-transition-1', baseClubs: [], competitions: [], options, history: [], retired: [], youth: [], financialPlayers: {} };
   state.history.push(history);
   state.competitions = competitions;
   state.options = options;
   next.seasonState = state;
+  if(next.market) processContractGap(next,options.seasonStartDate);
   next.seasonYear = year;
   next.seasonStartDate = next.currentDate = options.seasonStartDate;
   next.seasonEndDate = options.seasonEndDate;
-  state.baseClubs = calendarCurrentClubs(c).map(club => ({ ...club, players: club.players.flatMap(player => {
+  if(next.medical)for(const [id,r] of Object.entries(next.medical.players)){next.medical.players[id]=advanceMedicalRecord(r,next.currentDate);delete next.medical.players[id].sacrifice;}
+  if (next.market) {
+    processContractDates(next);
+    for (const [id, player] of Object.entries(next.market.registry)) {
+      if (next.market.retiredIds.includes(id)) continue;
+      player.age++;
+      if (random(hash(`${c.origin.seed}:retire:${year}:${id}`))() < retirementProbability(player.age, player.position)) {
+        next.market.retiredIds.push(id);
+        state.retired.push({year,clubId:next.market.contracts[id].ownerClubId ?? player.clubId,player:structuredClone(player)});
+        next.market.contracts[id].ownerClubId=null;
+        delete next.market.contracts[id].loanClubId; delete next.market.loans[id];
+      }
+      next.market.satisfaction[id]=createSatisfaction();
+    }
+  }
+  state.baseClubs = calendarCurrentClubs(c).map(club => ({ ...club, players: next.market ? marketRoster(next,club.id) : club.players.flatMap(player => {
     const aged = { ...player, age: player.age + 1 };
     const rng = random(hash(`${c.origin.seed}:retire:${year}:${player.id}`));
     if (rng() < retirementProbability(aged.age, aged.position)) {
@@ -191,33 +226,45 @@ export function advanceToNextSeason(c: CalendarCareer): CalendarCareer {
       state.youth.push({ year, clubId: club.id, player: structuredClone(player), status });
       state.financialPlayers[player.id] = structuredClone(player);
       next.attributeDevelopment.players[player.id] = { attributes: { ...getPlayerAttributes(player) }, lastDelta: {}, overallDelta: 0 };
-      if (!human || emergency) club.players.push(player);
+      if (!human || emergency) {
+        club.players.push(player);
+        if (next.market) registerMarketPlayer(next,player,club.id);
+      }
     }
     autoLineup(club); // Explicit safety policy; no invalid roster can reach any consumer.
   }
-  next.players = Object.fromEntries(state.baseClubs.flatMap(club => club.players.map(p => [p.id, freshRecord()])));
-  next.disciplineByCompetition = Object.fromEntries(competitions.map(comp => [comp.id, Object.fromEntries(Object.keys(next.players).map(id => [id, { suspendedGames: 0, yellowCycle: 0 }]))]));
+  next.players = Object.fromEntries(next.market ? Object.keys(next.market.registry).filter(id=>!next.market!.retiredIds.includes(id)).map(id=>[id,freshRecord()]) : state.baseClubs.flatMap(club => club.players.map(p => [p.id, freshRecord()])));
+  next.disciplineByCompetition = Object.fromEntries(competitions.map(comp => [comp.id, Object.fromEntries((next.global ? state.baseClubs.filter(club=>comp.clubIds.includes(club.id)).flatMap(club=>club.players.map(p=>p.id)) : Object.keys(next.players)).map(id => [id, { suspendedGames: 0, yellowCycle: 0 }]))]));
   // Only reset displayed deltas, never apply another development phase.
   const active = new Set(Object.keys(next.players).concat(state.youth.filter(y => y.status === 'pending').map(y => y.player.id)));
   next.attributeDevelopment.players = Object.fromEntries(Object.entries(next.attributeDevelopment.players).filter(([id]) => active.has(id)).map(([id, record]) => [id, { ...record, lastDelta: {}, overallDelta: 0 }]));
-  for (const manager of next.humanManagers) next.managerStates[manager.id].lineup = autoLineup(state.baseClubs.find(club => club.id === manager.clubId)!);
-  const plan = buildCompetitionPlan(competitions, year, next.seasonStartDate, next.seasonEndDate, c.origin.seed);
+  for (const manager of next.humanManagers) {
+    const club=state.baseClubs.find(club=>club.id===manager.clubId);
+    next.managerStates[manager.id].lineup = !club ? [] : next.professional ? autoLineupForFormation(club.players,next.managerStates[manager.id].tactics.anchors ?? next.managerStates[manager.id].tactics.gridFormation ?? '4-3-3') : autoLineup(club);
+  }
+  const plan = buildCompetitionPlan(competitions, year, next.seasonStartDate, next.seasonEndDate, c.origin.seed, next.global?{global:true}:undefined);
   next.fixtures = plan.fixtures;
   next.competitionStates = Object.values(plan.states);
   next.results = {};
   next.management.ratingTotals = {};
   next.management.watchlist = next.management.watchlist.filter(id => Object.hasOwn(next.players, id));
   next.acknowledgedEvents = [];
+  prepareLivingSeason(next);
+  if(next.professional) professionalSeason(next);
+  if(next.staff)staffSeason(next);
+  if(next.medical)for(const id of Object.keys(next.players))next.medical.players[id]??={history:[]};
+  if(next.global)resetNationalTeamsSeason(next);
   return appendCalendarTransition(next, { type: 'nextSeason' });
 }
 function decideYouth(c: CalendarCareer, playerId: string, actor: CalendarActor, promote: boolean): CalendarCareer {
-  if (!c.humanManagers.some(m => m.id === actor?.managerId && m.clubId === actor.clubId)) throw new Error('Treinador não autorizado.');
+  if (typeof actor?.clubId !== 'string' || !c.humanManagers.some(m => m.clubId !== null && m.id === actor.managerId && m.clubId === actor.clubId)) throw new Error('Treinador não autorizado.');
   const next = structuredClone(c), youth = next.seasonState?.youth.find(y => y.player.id === playerId && y.clubId === actor.clubId && y.status === 'pending');
   if (!youth || !next.seasonState) throw new Error('Jovem não está pendente neste clube.');
   youth.status = promote ? 'promoted' : 'released';
   if (promote) {
     const club = next.seasonState.baseClubs.find(club => club.id === actor.clubId)!;
     club.players.push(structuredClone(youth.player));
+    if (next.market) registerMarketPlayer(next,youth.player,actor.clubId);
     next.players[playerId] = freshRecord();
     for (const discipline of Object.values(next.disciplineByCompetition)) discipline[playerId] = { suspendedGames: 0, yellowCycle: 0 };
   } else delete next.attributeDevelopment.players[playerId];

@@ -27,14 +27,16 @@ function consumptionFactor(player: Player): number {
   return (1.42 - .78 * stamina(player)) * ageLoad(player) * (player.position === 'GK' ? .43 : 1);
 }
 
-/** Energia 0..100. Inadequação é representada pelos pesos posicionais, não por .8. */
-export function getEffectivePlayerAttributes(player: Player, energy: number, natural = true): PlayerAttributes {
+export interface PhysicalCondition { sacrifice?: boolean }
+const PHYSICAL_ATTRIBUTES = new Set<AttributeName>(['velocidade', 'explosao', 'forca', 'folego']);
+/** Energia 0..100. Sacrifício físico é aplicado só aqui, uma vez, sem fator posicional .8. */
+export function getEffectivePlayerAttributes(player: Player, energy: number, natural = true, condition?: PhysicalCondition): PlayerAttributes {
   const base = getPlayerAttributes(player);
   const fatigue = (1 - clamp(finite(energy, 'Energia'), 0, 100) / 100) ** 1.25;
   // Mantido no contrato para os slots do motor; sem penalidade global duplicada.
   void natural;
   return Object.fromEntries(ATTRIBUTE_NAMES.map(name => [
-    name, clamp(base[name] * (1 - FATIGUE_LOSS[name] * fatigue), 1, 99),
+    name, clamp(base[name] * (1 - FATIGUE_LOSS[name] * fatigue) * (condition?.sacrifice && PHYSICAL_ATTRIBUTES.has(name) ? .88 : 1), 1, 99),
   ])) as PlayerAttributes;
 }
 
@@ -52,10 +54,10 @@ export function actionEnergyCost(player: Player, action: EnergyAction): number {
   return costs[action] * consumptionFactor(player);
 }
 /** Recuperação pura; dias fracionários permitidos, negativos equivalem a zero. */
-export function recoverPlayerEnergy(player: Player, energy: number, days: number): number {
+export function recoverPlayerEnergy(player: Player, energy: number, days: number, recoveryBonus = 0): number {
   const current = clamp(finite(energy, 'Energia'), 0, 100);
   const elapsed = Math.max(0, finite(days, 'Dias'));
   const ageFactor = player.age < 22 ? .98 : 1 / ageLoad(player);
   const daily = (7 + 7 * stamina(player)) * ageFactor * (player.position === 'GK' ? 1.08 : 1);
-  return clamp(current + daily * elapsed, 0, 100);
+  return clamp(current + daily * elapsed * (1 + clamp(finite(recoveryBonus, 'Bônus de recuperação'), 0, .15)), 0, 100);
 }

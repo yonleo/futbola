@@ -1,4 +1,8 @@
 import { test, expect } from '@playwright/test';
+import { advanceCalendarToMatch, finishCalendarMatchdayUI } from './calendarDecisions';
+import { routeHistoricalPackages } from './historicalPackages';
+
+test.beforeEach(async ({ page }) => { await routeHistoricalPackages(page); });
 
 test('modern UI: persistent theme, multiple comparisons, pitch/bench and dedicated matchday', async ({ page }) => {
   test.setTimeout(120000);
@@ -35,7 +39,7 @@ test('modern UI: persistent theme, multiple comparisons, pitch/bench and dedicat
     await page.getByRole('navigation', { name: 'Telas da carreira' }).getByRole('button', { name, exact: true }).click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
-  await page.getByRole('button', { name: 'Avançar Calendário', exact: true }).click();
+  await advanceCalendarToMatch(page);
   await expect(page.getByRole('button', { name: 'Jogar rodada', exact: true })).toBeVisible({ timeout: 30000 });
   await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
   await expect(page.locator('.matchday-shell')).toBeVisible();
@@ -44,6 +48,7 @@ test('modern UI: persistent theme, multiple comparisons, pitch/bench and dedicat
   await page.getByRole('button', { name: 'Pausar', exact: true }).click();
   page.once('dialog', d => d.accept());
   await page.getByRole('button', { name: 'Simular Restante', exact: true }).click();
+  await finishCalendarMatchdayUI(page, false);
   await expect(page.getByRole('heading', { name: 'Resumo Final da Rodada', exact: true })).toBeVisible();
   await expect(page.locator('.final-score-list li')).toHaveCount(10);
   await page.getByRole('button', { name: 'Ver Classificação', exact: true }).click();

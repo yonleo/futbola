@@ -5,6 +5,9 @@ import type { DetailedCareer } from '../../src/domain/detailedTypes';
 import { createSchedule } from '../../src/domain/game';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
+import { routeHistoricalPackages } from './historicalPackages';
+
+test.beforeEach(async ({ page }) => { await routeHistoricalPackages(page); });
 
 async function start(page: Page) {
   await page.goto('/');

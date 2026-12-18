@@ -16,6 +16,8 @@ export interface DevelopmentContext {
   focus: TrainingFocus;
   phase?: 'round' | 'season';
   round?: number;
+  /** Opt-in coaching applies to training contribution only, never match exposure. */
+  staffTraining?: { tacticalBonus: number; physicalBonus: number };
 }
 export interface PlayerDevelopment {
   modelVersion: 'development-1';
@@ -89,11 +91,13 @@ export function developPlayer(player: Player, context: DevelopmentContext): { pl
     const trained = FOCUS_ATTRIBUTES[context.focus].includes(name);
     const focusWeight = context.focus === 'balanced' ? 1 : trained ? 1.8 : .55;
     // Reserva pode treinar, mas minutos e desempenho têm contribuição dominante.
-    const practice = .12 + exposure * performance;
+    const bonus = context.staffTraining ? clamp(finite(PHYSICAL.has(name) ? context.staffTraining.physicalBonus : context.staffTraining.tacticalBonus, 'Bônus de treino'), 0, .15) : 0;
+    const practice = .12 * (1 + bonus) + exposure * performance;
     const room = clamp((ceiling - base[name]) / 16, 0, 1);
     const growth = .095 * ageGrowth(player, name) * (.35 + potential / 10 * .65)
       * practice * room * focusWeight * (.85 + rng() * .30);
-    const decline = ageDecline(player, name) * (.90 + rng() * .20);
+    const maintenance = PHYSICAL.has(name) ? 1 - bonus : 1;
+    const decline = ageDecline(player, name) * (.90 + rng() * .20) * maintenance;
     // Nunca baixar um atributo só porque já ultrapassou o teto de potencial.
     const grown = Math.min(Math.max(base[name], ceiling), base[name] + growth * periods);
     next[name] = precise(clamp(grown - decline * periods, 1, 99));

@@ -13,10 +13,11 @@ function initial() {
   const data = calendarDataset(6);
   return createCalendarCareer(data, data.clubs[0].id, 12345);
 }
-const actor = (c: CalendarCareer) => ({
-  managerId: c.humanManagers[0].id,
-  clubId: c.humanManagers[0].clubId
-});
+const actor = (c: CalendarCareer) => {
+  const manager = c.humanManagers[0];
+  assert.ok(manager.clubId !== null);
+  return { managerId: manager.id, clubId: manager.clubId };
+};
 function play(c: CalendarCareer) {
   return commitCalendarMatchday(c, {
     ...finishRound(startCalendarMatchday(c)),

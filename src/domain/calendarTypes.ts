@@ -30,6 +30,10 @@ export interface CalendarOptions {
   }[];
 }
 
+export interface CalendarHumanManager { id: string; name: string; clubId: string | null }
+export function employedManagers(c: Pick<CalendarCareer,'humanManagers'>): HumanManager[] {
+  return c.humanManagers.flatMap(m => m.clubId === null ? [] : [{...m,clubId:m.clubId}]);
+}
 export interface CalendarOrigin {
   clubs: Club[];
   source: Dataset['source'] | ModernDataset['source'];
@@ -37,6 +41,7 @@ export interface CalendarOrigin {
   seed: number;
   humanManagers: HumanManager[];
   options: Required<CalendarOptions>;
+  rulesVersion?: 'living-club-1' | 'market-contracts-1' | 'manager-career-1' | 'staff-injuries-1' | 'global-competitions-1';
 }
 
 export interface CalendarTransfer {
@@ -50,7 +55,21 @@ export interface CalendarTransfer {
   amount: number;
 }
 
-export type CalendarTransition = {
+export type CalendarTransition = ({type:'staffHire'|'staffRenew';actor:CalendarActor;staffId:string;terms:import('./staff').StaffTerms} | {type:'staffDismiss';actor:CalendarActor;staffId:string} | {type:'sacrifice';actor:CalendarActor;playerId:string;fixtureId:string;enabled:boolean} | {type:'assistantSuggestion';actor:CalendarActor;suggestionId:string} | {type:'managerResign';managerId:string} | {type:'managerApply';managerId:string;vacancyId:string} | {type:'managerOffer';managerId:string;offerId:string;accept:boolean} | {type:'managerAck';managerId:string;noticeId:string} | {
+  type: 'marketOffer'; actor: CalendarActor; playerId: string; kind: import('./contracts').DealKind; terms: import('./contracts').MarketTerms;
+} | {
+  type: 'marketRespond'; actor: CalendarActor; negotiationId: string; response: 'accept'|'reject'|'counter'; terms?: import('./contracts').MarketTerms;
+} | {
+  type: 'marketListing'; actor: CalendarActor; playerId: string; listing: 'sale'|'loan'|null;
+} | {
+  type: 'marketOption'; actor: CalendarActor; playerId: string;
+} | {
+  type: 'commercial'; actor: CalendarActor; kind: import('./commercial').CommercialKind; profile: import('./commercial').CommercialProfile;
+} | {
+  type: 'ticketPrice'; actor: CalendarActor; price: number;
+} | {
+  type: 'membership'; actor: CalendarActor; plan: import('./commercial').MembershipPlan;
+} | {
   type: 'addManager';
   manager: HumanManager;
 } | {
@@ -95,7 +114,7 @@ export type CalendarTransition = {
   type: 'ack';
   actor: CalendarActor;
   eventId: string;
-};
+}) & { marketDeals?: import('./contracts').SignedMarketDeal[] };
 
 export interface CalendarActor {
   managerId: string;
@@ -109,6 +128,13 @@ export interface CalendarCareer {
   simulationModel: 'attributes-1';
   origin: CalendarOrigin;
   seasonState?: import('./seasonTypes').SeasonState;
+  living?: import('./commercial').LivingClubState;
+  market?: import('./contracts').MarketState;
+  professional?: import('./managerCareer').ProfessionalState;
+  staff?: import('./staff').StaffState;
+  medical?: import('./injuries').MedicalState;
+  international?: import('./nationalTeams').NationalTeamsState;
+  global?: { model: 'global-competitions-1'; competitions: Competition[]; postponements: { id: string; fixtureId: string; from: string; to: string; reason: string; clubIds: string[] }[] };
   seasonYear: number;
   currentDate: string;
   seasonStartDate: string;
@@ -121,7 +147,7 @@ export interface CalendarCareer {
     suspendedGames: number;
     yellowCycle: number;
   }>>;
-  humanManagers: HumanManager[];
+  humanManagers: CalendarHumanManager[];
   managerStates: Record<string, ManagerState>;
   attributeDevelopment: NonNullable<DetailedCareer['attributeDevelopment']>;
   management: {
@@ -137,8 +163,11 @@ export interface CalendarCareer {
   transitions: CalendarTransition[];
 }
 
+export interface CalendarMedicalPause { fixtureId: string; playerId: string; clubId: string; managerId: string; minute: number; canSubstitute: boolean }
 export interface CalendarMatchday extends DetailedRound {
   date: string;
+  medicalPause?: CalendarMedicalPause;
+  acknowledgedMedical?: string[];
 }
 
 export interface CalendarPauseReason {
@@ -146,4 +175,6 @@ export interface CalendarPauseReason {
   date: string;
   label: string;
   eventId?: string;
+  managerId?: string;
+  decisionKind?: 'notice'|'employment'|'market';
 }

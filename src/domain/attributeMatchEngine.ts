@@ -1,10 +1,13 @@
 import { startDetailedMatch as createRoster, applyMatchDecision as rosterDecision } from './legacyMatchEngine';
 import { clamp, randomStep } from './random';
-import { FORMATIONS, tacticalModifiers } from './tactics';
+import { DEFAULT_TACTICS, tacticalSlots, tacticalModifiers, validateGridTactics, hasGridTactics, type Tactics, type TacticalMentality } from './tactics';
+import { autoLineupForFormation, formationAnchors, gridSlots, moveAnchor } from './formations';
 import { calculatePositionalOverall, getPlayerAttributes, type AttributeName, type PlayerAttributes } from './attributes';
 import { getEffectivePlayerAttributes, minuteEnergyCost, actionEnergyCost } from './energy';
 import { ratePlayer, selectMvp } from './ratings';
+import { starComposureBonus, starFatigueMultiplier } from './stars';
 import { ATTRIBUTE_BALANCE as B } from './matchBalance';
+import { rollInjury, type InjuryRiskContext } from './injuries';
 import type { Club } from './types';
 import type { DetailedEvent, DetailedMatch, LivePlayer, LiveTeam, MatchCommand, MatchOptions, Side, Zone } from './detailedTypes';
 
@@ -12,8 +15,14 @@ import type { DetailedEvent, DetailedMatch, LivePlayer, LiveTeam, MatchCommand, 
 const otherSide = (side: Side): Side => side === 'home' ? 'away' : 'home';
 const active = (team: LiveTeam) => team.lineup.flatMap(id => id ? [team.players[id]] : []);
 const field = (team: LiveTeam) => active(team).filter(p => p.player.position !== 'GK');
-const slot = (p: LivePlayer, team: LiveTeam) => FORMATIONS[team.tactics.formation][p.slot!];
-const effective = (p: LivePlayer): PlayerAttributes => getEffectivePlayerAttributes(p.player, p.energy);
+const slot = (p: LivePlayer, team: LiveTeam) => tacticalSlots(team.tactics)[p.slot!];
+const effective = (p: LivePlayer): PlayerAttributes => {
+  const attributes = getEffectivePlayerAttributes(p.player, p.energy, true, p.medical);
+  const bonus = starComposureBonus(p.player.starStatus ?? 'none');
+  if (!bonus) return attributes;
+  // Consistency/poise only: no global strength or reputation multiplier, no extra RNG.
+  return { ...attributes, passe: Math.min(99, attributes.passe * (1 + bonus)), visaoDeJogo: Math.min(99, attributes.visaoDeJogo * (1 + bonus)) };
+};
 const mix = (a: PlayerAttributes, weights: Partial<Record<AttributeName, number>>) => Object.entries(weights).reduce((sum, [key, weight]) => sum + a[key as AttributeName] * weight, 0);
 const pressureAbility = (p: LivePlayer) => mix(effective(p), { marcacao: .25, desarme: .25, velocidade: .15, explosao: .15, folego: .20 });
 const defensiveAbility = (p: LivePlayer) => mix(effective(p), { marcacao: .4, desarme: .4, forca: .2 });
@@ -43,7 +52,7 @@ function refresh(s: DetailedMatch) {
   s.result.mvp = selectMvp(players.map(p => ({ id: p.player.id, position: p.player.position, actions: p.actions })));
 }
 export function attributeTeamStrength(team: LiveTeam) {
-  const players = field(team), shape = FORMATIONS[team.tactics.formation];
+  const players = field(team), shape = tacticalSlots(team.tactics);
   const sector = (test: (y: number) => boolean, score: (p: LivePlayer) => number) => {
     const indices = shape.flatMap((s, i) => s.position !== 'GK' && test(s.y) ? [i] : []);
     return indices.reduce((sum, i) => sum + (team.lineup[i] ? score(team.players[team.lineup[i]!]) : 0), 0) / Math.max(1, indices.length);
@@ -56,19 +65,92 @@ export function attributeTeamStrength(team: LiveTeam) {
 }
 export function startAttributeMatch(home: Club, away: Club, options: MatchOptions): DetailedMatch {
   const materialize = (club: Club): Club => ({ ...club, players: club.players.map(p => ({ ...p, individualAttributes: { ...getPlayerAttributes(p) } })) });
-  const s = createRoster(materialize(home), materialize(away), options);
+  const modern = options.tacticalRules === 'manager-career-1';
+  if (!modern && [options.homeTactics,options.awayTactics].some(t=>t && hasGridTactics(t))) throw new Error('Grade tática exige regras manager-career-1.');
+  const clubs = { home: materialize(home), away: materialize(away) };
+  const setup = (side: Side) => {
+    const profile = side === 'home' ? options.homeManagerProfile : options.awayManagerProfile;
+    const provided = side === 'home' ? options.homeTactics : options.awayTactics;
+    const tactics = validateGridTactics(provided ?? (profile ? { ...DEFAULT_TACTICS, gridFormation: profile.preferredFormation, style: profile.preferredStyle, mentality: profile.preferredMentality } : DEFAULT_TACTICS));
+    const anchors = formationAnchors(tactics.gridFormation ?? tactics.formation, tactics.anchors);
+    const lineup = (side === 'home' ? options.homeLineup : options.awayLineup) ?? autoLineupForFormation(clubs[side].players, anchors, [], options.initialEnergy);
+    const slots = gridSlots(tactics.gridFormation ?? tactics.formation, anchors);
+    if (lineup.length !== 11 || new Set(lineup).size !== 11 || lineup.some((id, i) => {
+      const p = clubs[side].players.find(player => player.id === id);
+      return !p || (p.position === 'GK') !== (slots[i].position === 'GK');
+    })) throw new Error('Escale onze jogadores diferentes, com goleiro na âncora de gol.');
+    // O construtor histórico valida goleiro no slot zero; não conhece a grade.
+    const bootstrap = [...lineup], keeper = slots.findIndex(item => item.position === 'GK');
+    [bootstrap[0], bootstrap[keeper]] = [bootstrap[keeper], bootstrap[0]];
+    return { tactics, lineup: [...lineup], bootstrap, profile };
+  };
+  const setups = modern ? { home: setup('home'), away: setup('away') } : undefined;
+  const s = createRoster(clubs.home, clubs.away, setups ? { ...options, homeTactics: DEFAULT_TACTICS, awayTactics: DEFAULT_TACTICS, homeLineup: setups.home.bootstrap, awayLineup: setups.away.bootstrap } : options);
+  if (setups) {
+    s.tacticalRules = 'manager-career-1';
+    for (const side of ['home', 'away'] as const) {
+      const initial = setups[side], team = s[side];
+      team.tactics = initial.tactics; team.lineup = initial.lineup;
+      for (const p of Object.values(team.players)) { const index = team.lineup.indexOf(p.player.id); p.slot = index < 0 ? null : index; }
+      if (initial.profile) team.managerProfile = structuredClone(initial.profile);
+      team.aiReaction = { goals: 0, reds: 0, critical: [], lastMinute: 0 };
+    }
+  }
+  if (options.medicalContext?.rules === 'staff-injuries-1') {
+    s.medicalContext = structuredClone(options.medicalContext);
+    for (const team of [s.home, s.away]) for (const p of Object.values(team.players)) {
+      p.medical = { sacrifice: s.medicalContext.players[p.player.id]?.sacrifice ?? false };
+    }
+  }
   s.simulationModel = 'attributes-1'; s.result.simulationModel = 'attributes-1'; s.sequenceCount = 0;
   const strength = (t: LiveTeam) => { const a = attributeTeamStrength(t); return Math.round((a.defense + a.midfield + a.attack + a.keeper) * 25) / 100; };
   s.result.context = { ...(options.competitionId ? { competitionId: options.competitionId } : {}), homeStrength: strength(s.home), awayStrength: strength(s.away) };
   for (const side of ['home', 'away'] as const) Object.assign(stat(s, side), { blockedShots: 0, offensiveRecoveries: 0 });
   return s;
 }
+function managerCommand(s: DetailedMatch, side: Side, command: MatchCommand) {
+  const team = s[side];
+  if (command.type === 'tactics') {
+    let tactics = validateGridTactics(command.tactics);
+    if (command.moveSlot) tactics = { ...tactics, anchors: moveAnchor(tactics.gridFormation ?? tactics.formation, tactics.anchors, command.moveSlot.slot, command.moveSlot.anchorId) };
+    const slots = tacticalSlots(tactics);
+    if (team.lineup.some((id, i) => id && (team.players[id].player.position === 'GK') !== (slots[i].position === 'GK'))) throw new Error('Movimento incompatível com a função de goleiro.');
+    team.tactics = tactics;
+    return emit(s, { type: 'tactics', teamId: team.id, tactics: structuredClone(tactics), reason: 'decision' });
+  }
+  const outgoing = team.players[command.outgoingId], incoming = team.players[command.incomingId];
+  if (team.substitutions >= 5) throw new Error('Limite de cinco substituições atingido.');
+  const medicalSlot = s.medicalContext && outgoing?.status === 'substituted' && outgoing.medical?.substitutionPending ? outgoing.medical.injuredSlot : undefined;
+  const medicalSwap = medicalSlot !== undefined && Number.isInteger(medicalSlot) && medicalSlot >= 0 && medicalSlot < team.lineup.length && team.lineup[medicalSlot] === null;
+  if (!outgoing || (!medicalSwap && (outgoing.status !== 'playing' || outgoing.slot === null || team.lineup[outgoing.slot] !== outgoing.player.id)) || !incoming || incoming.status !== 'bench'
+    || s.medicalContext && (incoming.energy <= 0 || incoming.medical?.injury || team.lineup.includes(incoming.player.id))) throw new Error('Substituição inválida: jogador ausente, já substituído ou expulso.');
+  const index = medicalSwap ? medicalSlot! : outgoing.slot!;
+  if ((tacticalSlots(team.tactics)[index].position === 'GK') !== (incoming.player.position === 'GK')) throw new Error('Substituição incompatível com a função de goleiro.');
+  outgoing.status = 'substituted'; outgoing.slot = null;
+  if (medicalSwap) outgoing.medical!.substitutionPending = false;
+  else outgoing.leftAt = s.minute;
+  incoming.status = 'playing'; incoming.slot = index; incoming.enteredAt = s.minute;
+  team.lineup[index] = incoming.player.id; team.substitutions++;
+  // Energia efetiva do banco é preservada; a troca não cura fadiga.
+  return emit(s, { type: 'substitution', teamId: team.id, playerId: outgoing.player.id, otherPlayerId: incoming.player.id });
+}
 export function attributeDecision(s: DetailedMatch, side: Side, command: MatchCommand): DetailedMatch {
+  if (s.tacticalRules === 'manager-career-1' || s.medicalContext && command.type === 'substitute') {
+    if (side !== 'home' && side !== 'away') throw new Error('Lado inválido.');
+    if (s.status === 'finished') throw new Error('A partida já terminou.');
+    const next = cloneStep(s), event = managerCommand(next, side, command);
+    next.decisions.push({ minute: s.minute, side, command: structuredClone(command) });
+    const point = next.result.momentumByMinute[next.minute - 1];
+    if (point) point.eventIds.push(event.id);
+    refresh(next); return next;
+  }
+  if (command.type === 'tactics' && (command.moveSlot || hasGridTactics(command.tactics))) throw new Error('Grade tática exige regras manager-career-1.');
   const next = rosterDecision(s, side, command);
   if (command.type === 'substitute') next[side].players[command.incomingId].energy = s[side].players[command.incomingId].energy;
   refresh(next); return next;
 }
 function ai(s: DetailedMatch, side: Side) {
+  if (s.tacticalRules === 'manager-career-1') return;
   const team = s[side]; if (!team.ai || s.minute % 5 !== 0) return;
   const margin = (s.result.homeGoals - s.result.awayGoals) * (side === 'home' ? 1 : -1);
   if (s.minute >= 70) {
@@ -92,10 +174,87 @@ function ai(s: DetailedMatch, side: Side) {
   team.lineup[index] = input.player.id; team.substitutions++;
   emit(s, { type: 'substitution', teamId: team.id, playerId: tired.player.id, otherPlayerId: input.player.id });
 }
+// Política determinística: habilidade altera antecedência/seleção, nunca atributos,
+// conversão ou RNG. Sinais novos furam o cooldown periódico no mesmo minuto.
+function reactiveCoach(s: DetailedMatch, side: Side, medicalSignal = false) {
+  const team = s[side]; if (!team.ai) return;
+  const skill = clamp(team.managerProfile?.tacticalSkill ?? 50, 0, 100);
+  const threshold = 30 + skill * .12;
+  const critical = active(team).filter(p => p.energy <= threshold).map(p => p.player.id).sort();
+  const goals = s.result.homeGoals + s.result.awayGoals;
+  const reds = s.result.homeStats.redCards + s.result.awayStats.redCards;
+  const previous = team.aiReaction ?? { goals: 0, reds: 0, critical: [], lastMinute: 0 };
+  const goalSignal = goals !== previous.goals, redSignal = reds !== previous.reds;
+  const conditionSignal = critical.some(id => !previous.critical.includes(id));
+  const periodic = s.minute % 5 === 0 && s.minute - previous.lastMinute >= 3 + Math.floor((100 - skill) / 34);
+  if (!goalSignal && !redSignal && !conditionSignal && !periodic && !medicalSignal) return;
+  const margin = (s.result.homeGoals - s.result.awayGoals) * (side === 'home' ? 1 : -1);
+  const shortHanded = active(team).length < active(s[otherSide(side)]).length;
+  const philosophy = team.managerProfile;
+  let mentality: TacticalMentality = philosophy?.preferredMentality ?? 'balanced';
+  let style: Tactics['style'] = philosophy?.preferredStyle ?? 'buildUp';
+  const urgency = s.minute >= 65 - Math.round(skill / 20);
+  if (shortHanded) { mentality = margin < 0 && urgency ? 'balanced' : 'defensive'; style = 'counter'; }
+  else if (margin < 0) {
+    mentality = s.minute >= 85 ? 'ultraAttacking' : 'attacking';
+    if (urgency) style = philosophy?.preferredStyle === 'longBall' ? 'longBall' : 'highPress';
+  } else if (margin > 0) {
+    mentality = s.minute >= 60 ? 'defensive' : 'balanced';
+    if (s.minute >= 75) style = 'counter';
+  }
+  if (mentality !== team.tactics.mentality || style !== team.tactics.style) managerCommand(s, side, { type: 'tactics', tactics: { ...team.tactics, mentality, style } });
+  if (team.substitutions < 5) {
+    const eligible = active(team).filter(p => p.energy <= threshold || s.minute >= 55 && p.player.position !== 'GK' && p.energy < 65);
+    eligible.sort((a, b) => a.energy - b.energy || a.player.id.localeCompare(b.player.id));
+    const slots = gridSlots(team.tactics.gridFormation ?? team.tactics.formation, team.tactics.anchors);
+    for (const outgoing of eligible) {
+      const target = slots[outgoing.slot!].roleAlias;
+      const score = (p: LivePlayer) => calculatePositionalOverall(effective(p), target);
+      const candidates = Object.values(team.players).filter(p => p.status === 'bench' && (p.player.position === 'GK') === (outgoing.player.position === 'GK') && p.energy > outgoing.energy + 5 && score(p) > score(outgoing) + 1);
+      candidates.sort((a, b) => score(b) - score(a) || a.player.id.localeCompare(b.player.id));
+      if (!candidates.length) continue;
+      managerCommand(s, side, { type: 'substitute', outgoingId: outgoing.player.id, incomingId: candidates[0].player.id });
+      break;
+    }
+  }
+  team.aiReaction = { goals, reds, critical: active(team).filter(p => p.energy <= threshold).map(p => p.player.id).sort(), lastMinute: s.minute };
+}
+/** One roll per causal contact or consumed effort-minute; absent context uses no RNG. */
+function medicalExposure(s: DetailedMatch, team: LiveTeam, p: LivePlayer, cause: InjuryRiskContext['cause'], rng: () => number, context: Partial<DetailedEvent> = {}) {
+  const medical = s.medicalContext;
+  if (!medical || p.status !== 'playing' || p.slot === null) return;
+  const staff = medical.clubs[team.id] ?? { prevention: 0, recovery: 0, loadControl: 0 };
+  const history = medical.players[p.player.id] ?? { restDays: 4, recentInjuries: 0, sacrifice: false };
+  const injury = rollInjury(p.player.id, team.id, medical.date, {
+    ...staff, ...history, energy: p.energy, age: p.player.age,
+    intensity: tacticalModifiers(team.tactics).stamina, cause,
+  }, rng, `${medical.fixtureId}:injury:${s.result.events.length + 1}:${p.player.id}`);
+  if (!injury) return;
+  const index = p.slot;
+  p.medical = { sacrifice: history.sacrifice, injury: { ...injury }, injuredSlot: index, substitutionPending: true };
+  team.lineup[index] = null; p.slot = null; p.status = 'substituted'; p.leftAt = s.minute;
+  emit(s, { ...context, type: 'injury', teamId: team.id, playerId: p.player.id, injury, description: 'Lesão exige saída do atleta.' });
+}
+function medicalReplacements(s: DetailedMatch, side: Side): boolean {
+  const team = s[side];
+  const pending = Object.values(team.players).filter(p => p.medical?.substitutionPending);
+  if (!team.ai) return pending.length > 0;
+  for (const p of pending) {
+    const index = p.medical!.injuredSlot!;
+    const target = tacticalSlots(team.tactics)[index];
+    const candidates = Object.values(team.players).filter(candidate => candidate.status === 'bench' && candidate.energy > 0 && !candidate.medical?.injury
+      && (candidate.player.position === 'GK') === (target.position === 'GK'));
+    const score = (candidate: LivePlayer) => calculatePositionalOverall(effective(candidate), target.position);
+    candidates.sort((a, b) => score(b) - score(a) || a.player.id.localeCompare(b.player.id));
+    if (team.substitutions < 5 && candidates.length) managerCommand(s, side, { type: 'substitute', outgoingId: p.player.id, incomingId: candidates[0].player.id });
+    else p.medical!.substitutionPending = false;
+  }
+  return pending.length > 0;
+}
 function cloneStep(s: DetailedMatch): DetailedMatch {
-  const team = (t: LiveTeam): LiveTeam => ({ ...t, tactics: { ...t.tactics }, lineup: [...t.lineup], players: Object.fromEntries(Object.entries(t.players).map(([id, p]) => [id, { ...p, actions: { ...p.actions } }])) });
+  const team = (t: LiveTeam): LiveTeam => ({ ...t, tactics: { ...t.tactics, ...(t.tactics.anchors ? { anchors: [...t.tactics.anchors] } : {}) }, ...(t.aiReaction ? { aiReaction: { ...t.aiReaction, critical: [...t.aiReaction.critical] } } : {}), lineup: [...t.lineup], players: Object.fromEntries(Object.entries(t.players).map(([id, p]) => [id, { ...p, actions: { ...p.actions }, ...(p.medical ? { medical: { ...p.medical, ...(p.medical.injury ? { injury: { ...p.medical.injury } } : {}) } } : {}) }])) });
   return { ...s, home: team(s.home), away: team(s.away), possession: s.possession ? { ...s.possession } : undefined,
-    result: { ...s.result, homeStats: { ...s.result.homeStats }, awayStats: { ...s.result.awayStats }, events: [...s.result.events], momentumByMinute: [...s.result.momentumByMinute], ratings: { ...s.result.ratings } }, decisions: [...s.decisions] };
+    result: { ...s.result, homeStats: { ...s.result.homeStats }, awayStats: { ...s.result.awayStats }, events: [...s.result.events], momentumByMinute: s.tacticalRules === 'manager-career-1' || s.medicalContext ? s.result.momentumByMinute.map(point => ({ ...point, eventIds: [...point.eventIds] })) : [...s.result.momentumByMinute], ratings: { ...s.result.ratings } }, decisions: [...s.decisions] };
 }
 export function stepAttributeMinute(state: DetailedMatch): DetailedMatch {
   if (state.status === 'paused') return state;
@@ -109,7 +268,7 @@ export function stepAttributeMinute(state: DetailedMatch): DetailedMatch {
     for (let i = 0; i < list.length; i++) { roll -= weights[i]; if (roll <= 0) return list[i]; }
     return list[list.length - 1];
   };
-  const spend = (p: LivePlayer, action: 'press' | 'sprint' | 'tackle') => { p.energy = Math.max(0, p.energy - actionEnergyCost(p.player, action)); };
+  const spend = (p: LivePlayer, action: 'press' | 'sprint' | 'tackle') => { p.energy = Math.max(0, p.energy - actionEnergyCost(p.player, action) * starFatigueMultiplier(p.player.starStatus ?? 'none')); };
   const danger: Record<Side, number> = { home: 0, away: 0 }, time: Record<Side, number> = { home: 0, away: 0 };
   ai(s, 'home'); ai(s, 'away');
   const played = { home: new Set(active(s.home)), away: new Set(active(s.away)) };
@@ -161,7 +320,9 @@ export function stepAttributeMinute(state: DetailedMatch): DetailedMatch {
           emit(s, { type: 'red', teamId: rival.id, playerId: culprit.player.id, sequenceId, zone, phase: 'progression', reason: card < .006 ? 'directRed' : 'secondYellow' });
         }
       }
-      if (rng() < .002 && field(team).length) {
+      if (s.medicalContext) {
+        if (field(team).length) medicalExposure(s, team, weighted(field(team), p => effective(p).drible), 'contact', rng, { sequenceId, zone, phase: 'progression' });
+      } else if (rng() < .002 && field(team).length) {
         const victim = weighted(field(team), p => effective(p).drible);
         victim.energy = Math.max(0, victim.energy - 8);
         emit(s, { type: 'injury', teamId: team.id, playerId: victim.player.id, sequenceId, zone, phase: 'progression', description: 'Pancada leve reduz condição física; jogador continua apto.' });
@@ -274,10 +435,18 @@ export function stepAttributeMinute(state: DetailedMatch): DetailedMatch {
     const st = stat(s, side); st.possessionUnits += time[side] / Math.max(1, time.home + time.away); st.possession = st.possessionUnits / s.minute * 100;
     st.passAccuracy = st.passesAttempted ? st.passesCompleted / st.passesAttempted * 100 : 0;
     for (const p of played[side]) {
-      p.actions.minutes++; p.energy = Math.max(0, p.energy - minuteEnergyCost(p.player, tacticalModifiers(s[side].tactics).stamina, p.actions.minutes));
+      const intensity = tacticalModifiers(s[side].tactics).stamina;
+      // Load control only trims the elevated component, not baseline stamina or action costs.
+      const loadControl = s.medicalContext?.clubs[s[side].id]?.loadControl ?? 0;
+      const controlledIntensity = s.medicalContext ? intensity - Math.max(0, intensity - 1) * .15 * clamp(loadControl, 0, 99) / 99 : intensity;
+      p.actions.minutes++; p.energy = Math.max(0, p.energy - minuteEnergyCost(p.player, controlledIntensity, p.actions.minutes) * starFatigueMultiplier(p.player.starStatus ?? 'none'));
       if (!p.actions.goalsConceded) p.actions.cleanSheetMinutes++;
+      if (s.medicalContext) medicalExposure(s, s[side], p, 'effort', rng);
     }
   }
+  const medicalSignal = { home: false, away: false };
+  if (s.medicalContext) for (const side of ['home', 'away'] as const) medicalSignal[side] = medicalReplacements(s, side);
+  if (s.tacticalRules === 'manager-career-1' && s.minute < s.endMinute) { reactiveCoach(s, 'home', medicalSignal.home); reactiveCoach(s, 'away', medicalSignal.away); }
   s.result.momentumByMinute.push({ minute: s.minute, value: Math.round(clamp(danger.home - danger.away, -100, 100)) || 0, eventIds: s.result.events.filter(e => e.minute === s.minute).map(e => e.id) });
   refresh(s);
   if (s.minute === s.endMinute) { s.status = 'finished'; s.result.homeStats.xg = Math.round(s.result.homeStats.xg * 1000) / 1000; s.result.awayStats.xg = Math.round(s.result.awayStats.xg * 1000) / 1000; }

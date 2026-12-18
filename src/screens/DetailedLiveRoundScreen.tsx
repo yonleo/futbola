@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { Career } from '../domain/types';
+import type { CalendarMedicalPause } from '../domain/calendarTypes';
 import type { DetailedCareer, DetailedRound, MatchCommand } from '../domain/detailedTypes';
 import RetroPanel from '../components/layout/RetroPanel';
 import RetroTable from '../components/layout/RetroTable';
@@ -11,7 +12,8 @@ import LiveMatchStats from '../components/detailed/LiveMatchStats';
 import LiveEventFeed from '../components/detailed/LiveEventFeed';
 import MomentumChart from '../components/MomentumChart';
 
-export default function DetailedLiveRoundScreen({ career, detailed, session, lastRound, paused, speed, onSpeed, onClub, onStart, onPause, onResume, onStep, onFinish, onDecision, lineupError, calendarDate, canStartCalendarMatchday }: {
+export default function DetailedLiveRoundScreen({ career, detailed, session, lastRound, paused, speed, onSpeed, onClub, onStart, onPause, onResume, onStep, onFinish, onDecision, lineupError, calendarDate, canStartCalendarMatchday, medicalPause, onMedicalContinue, assistantName }: {
+  medicalPause?: CalendarMedicalPause | null; onMedicalContinue?: () => void; assistantName?: string;
   calendarDate?: string; canStartCalendarMatchday?: boolean; career: Career; detailed: DetailedCareer; session: DetailedRound | null; lastRound: DetailedRound | null;
   paused: boolean; speed: '1' | '2' | '4' | '8'; onSpeed: (speed: '1' | '2' | '4' | '8') => void; onClub: () => void; lineupError: string | null;
   onStart: () => void; onPause: () => void; onResume: () => void; onStep: () => void; onFinish: () => void; onDecision: (command: MatchCommand) => void;
@@ -53,11 +55,16 @@ export default function DetailedLiveRoundScreen({ career, detailed, session, las
   function chooseSubstitute(id: string) { onPause(); setOutgoing(id); document.getElementById('coach-panel')?.scrollIntoView({ block: 'nearest' }); }
   return <div className="live-round-center">
     <MatchScoreboard career={career} match={match} />
+    {medicalPause && <section className="assistant-medical-banner" role="alert" aria-label="Pausa médica">
+      <p><strong>{playerName(medicalPause.playerId)} saiu por lesão aos {medicalPause.minute}′.</strong> {medicalPause.canSubstitute ? 'Escolha um reserva para substituir o atleta antes de continuar.' : 'Não há substituição elegível disponível. Sua equipe precisará continuar com um a menos.'}</p>
+      {medicalPause.canSubstitute && <button type="button" onClick={() => {setTab('match'); if (own) setSelectedId(own.fixtureId); chooseSubstitute(medicalPause.playerId);}}>Escolher substituto</button>}
+      {onMedicalContinue && <button type="button" onClick={onMedicalContinue}>Continuar com um a menos</button>}
+    </section>}
     {session && <div className="live-command-bar live-controls" aria-label="Controles da rodada ao vivo">
-      <button type="button" onClick={paused ? onResume : onPause}>{paused ? 'Continuar' : 'Pausar'}</button>
-      <button type="button" onClick={onStep} disabled={!paused}>Avançar minuto</button>
+      <button type="button" disabled={!!medicalPause} onClick={paused ? onResume : onPause}>{paused ? 'Continuar' : 'Pausar'}</button>
+      <button type="button" onClick={onStep} disabled={!paused || !!medicalPause}>Avançar minuto</button>
       <label>Velocidade<select aria-label="Velocidade da simulação" value={speed} onChange={event => onSpeed(event.target.value as typeof speed)}><option value="1">1x</option><option value="2">2x</option><option value="4">4x</option><option value="8">8x</option></select></label>
-      <button type="button" onClick={() => {if (window.confirm('Simular o restante da rodada sem novas decisões?')) onFinish();}}>Simular Restante</button>
+      <button type="button" disabled={!!medicalPause} onClick={() => {if (window.confirm('Simular o restante da rodada sem novas decisões?')) onFinish();}}>Simular Restante</button>
       {own && <a className="coach-jump" href="#coach-panel">Comandos do técnico</a>}
     </div>}
     <nav className="sub-nav live-subtabs" aria-label="Consultar rodada ao vivo"><button type="button" aria-pressed={tab === 'match'} onClick={() => setTab('match')}>Minha Partida</button><button type="button" aria-pressed={tab === 'round'} onClick={() => setTab('round')}>Jogos da Rodada & Tabela ao Vivo</button></nav>
@@ -69,11 +76,11 @@ export default function DetailedLiveRoundScreen({ career, detailed, session, las
           <RetroPanel title="Fluxo de jogo"><MomentumChart key={selected!.fixtureId} points={match.result.momentumByMinute} events={match.result.events} homeName={name(match.home.id)} awayName={name(match.away.id)} playerNames={Object.fromEntries(career.clubs.flatMap(club => club.players.map(player => [player.id, player.name])))} /></RetroPanel>
         </section>
         <section className="data-column" aria-label="Estatísticas e narração"><RetroPanel title="Estatísticas da partida"><LiveMatchStats result={match.result} homeName={name(match.home.id)} awayName={name(match.away.id)} /></RetroPanel><RetroPanel title="Lances ao vivo"><LiveEventFeed result={match.result} career={career} match={match} /></RetroPanel></section>
-        {session && own && <aside id="coach-panel" className="coach-column" aria-label="Comandos do técnico"><LiveDecisions match={own.state} managedClubId={career.managedClubId} onDecision={onDecision} disabled={own.state.status === 'finished'} outgoingPlayerId={outgoing} onOutgoingConsumed={() => setOutgoing(null)} /></aside>}
+        {session && own && <aside id="coach-panel" className="coach-column" aria-label="Comandos do técnico"><LiveDecisions match={own.state} assistantName={assistantName} managedClubId={career.managedClubId} onDecision={onDecision} disabled={own.state.status === 'finished'} outgoingPlayerId={outgoing ?? medicalPause?.playerId} onOutgoingConsumed={() => setOutgoing(null)} /></aside>}
       </div>
       {closed && postGame}
     </>}
-    {tab === 'round' && session && own && <details id="coach-panel" className="round-coach" open><summary>Comandos do técnico</summary><LiveDecisions match={own.state} managedClubId={career.managedClubId} onDecision={onDecision} disabled={own.state.status === 'finished'} /></details>}
+    {tab === 'round' && session && own && <details id="coach-panel" className="round-coach" open><summary>Comandos do técnico</summary><LiveDecisions match={own.state} assistantName={assistantName} managedClubId={career.managedClubId} onDecision={onDecision} disabled={own.state.status === 'finished'} outgoingPlayerId={outgoing ?? medicalPause?.playerId} onOutgoingConsumed={() => setOutgoing(null)} /></details>}
     {closed && tab === 'round' && <button type="button" className="primary" onClick={onClub}>Voltar ao Menu Principal</button>}
   </div>;
 }

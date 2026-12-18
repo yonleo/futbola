@@ -25,6 +25,18 @@ export function daysBetween(from: string, to: string): number { return (timestam
 export function validateSeasonWindow(startDate: string, endDate: string): void {
   if (timestamp(startDate) > timestamp(endDate)) throw new Error('Janela de temporada invertida.');
 }
+/** Provisional recurring civil windows; opt-in global calendars only. */
+export function isInternationalWindow(date: string): boolean {
+  timestamp(date);
+  const md = date.slice(5);
+  return [['03-20','03-31'],['06-01','06-15'],['09-01','09-14'],['10-01','10-14'],['11-08','11-21']].some(([from,to]) => md >= from && md <= to);
+}
+export function internationalWindowDates(year: number): string[] {
+  if (!Number.isSafeInteger(year) || year < 1900 || year > 3000) throw new Error('Ano internacional inválido.');
+  const dates: string[] = [];
+  for (let date = `${year}-01-01`; date <= `${year}-12-31`; date = addDays(date, 1)) if (isInternationalWindow(date)) dates.push(date);
+  return dates;
+}
 export function competitionDates(competition: Competition, seasonYear: number, startDate: string, endDate: string, count: number): string[] {
   validateSeasonWindow(startDate, endDate);
   if (!Number.isSafeInteger(seasonYear) || seasonYear < 1900 || seasonYear > 3000 || !Number.isSafeInteger(count) || count < 1) throw new Error('Temporada ou quantidade de datas inválida.');

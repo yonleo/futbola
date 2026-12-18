@@ -1,17 +1,27 @@
 
 import type { Career } from './types';
 import type { DetailedCareer } from './detailedTypes';
-import type { CalendarCareer } from './calendarTypes';
+import { employedManagers, type CalendarCareer } from './calendarTypes';
 import { calendarCurrentClubs, calendarNextFixture, calendarCompetitions } from './calendar';
 import { daysBetween } from './dates';
 export { calendarNextFixture } from './calendar';
+import { injuryStatus, medicalReturnEstimate } from './injuries';
+import { staffFor } from './staff';
 // Compatibility display DTOs only: never save, simulate or mutate these projections.
+export function calendarMedicalView(c: CalendarCareer,playerId:string,clubId:string){
+  if(!c.medical)return null;
+  const record=c.medical.players[playerId]??{history:[]},status=injuryStatus(record,c.currentDate);
+  const doctor=staffFor(c,clubId,'head_doctor');
+  return {status,estimate:record.active?medicalReturnEstimate(record.active,c.currentDate,doctor?.attributes.diagnostico??0):null,sacrifice:record.sacrifice?{...record.sacrifice}:null};
+}
 
-export function calendarCareerView(c: CalendarCareer, managerId = c.humanManagers[0].id): Career {
+export function calendarCareerView(c: CalendarCareer, managerId = c.humanManagers[0].id): Career | null {
   const manager = c.humanManagers.find(m => m.id === managerId);
   if (!manager)
     throw new Error('Treinador inexistente.');
-  const state = c.managerStates[manager.id], competition = calendarCompetitions(c).find(x => x.format !== 'cup' && x.clubIds.includes(manager.clubId)) ?? calendarCompetitions(c).find(x => x.clubIds.includes(manager.clubId))!;
+  if(manager.clubId===null)return null;
+  const clubId=manager.clubId;
+  const state = c.managerStates[manager.id], competition = calendarCompetitions(c).find(x => (x.format ?? 'league') === 'league' && x.clubIds.includes(clubId)) ?? calendarCompetitions(c).find(x => x.clubIds.includes(clubId))!;
   return {
     schemaVersion: 1,
     engineVersion: 'mvp-1',
@@ -24,7 +34,7 @@ export function calendarCareerView(c: CalendarCareer, managerId = c.humanManager
     },
     competition,
     competitions: calendarCompetitions(c),
-    humanManagers: c.humanManagers,
+    humanManagers: employedManagers(c),
     managedClubId: manager.clubId,
     clubs: calendarCurrentClubs(c),
     lineup: [...state.lineup],
@@ -61,8 +71,10 @@ export function calendarCareerView(c: CalendarCareer, managerId = c.humanManager
   };
 }
 
-export function calendarDetailedView(c: CalendarCareer, managerId = c.humanManagers[0].id): DetailedCareer {
-  const view = calendarCareerView(c, managerId), state = c.managerStates[managerId], fixture = calendarNextFixture(c, view.managedClubId), discipline = fixture ? c.disciplineByCompetition[fixture.competitionId] : undefined;
+export function calendarDetailedView(c: CalendarCareer, managerId = c.humanManagers[0].id): DetailedCareer | null {
+  const view = calendarCareerView(c, managerId);
+  if(!view)return null;
+  const state = c.managerStates[managerId], fixture = calendarNextFixture(c, view.managedClubId), discipline = fixture ? c.disciplineByCompetition[fixture.competitionId] : undefined;
   return {
     schemaVersion: 3,
     engineVersion: 'detailed-1',

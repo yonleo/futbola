@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { DetailedMatch, LivePlayer, MatchCommand } from '../../domain/detailedTypes';
-import { FORMATIONS, MENTALITY_TRADEOFFS, STYLE_TRADEOFFS } from '../../domain/tactics';
+import { FORMATIONS, MENTALITY_TRADEOFFS, STYLE_TRADEOFFS, tacticalSlots, validateGridTactics } from '../../domain/tactics';
+import { gridSlots } from '../../domain/formations';
 import { POSITIONS } from '../../domain/types';
 import RetroPanel from '../layout/RetroPanel';
 import TacticsControls from './TacticsControls';
@@ -10,9 +11,13 @@ export interface LiveDecisionsProps {
   managedClubId: string;
   onDecision: (command: MatchCommand) => void;
   disabled?: boolean;
+  assistantName?: string;
   outgoingPlayerId?: string | null;
   onOutgoingConsumed?: () => void;
 }
+
+const outgoingSlot = (player: LivePlayer): number | null => player.status === 'playing' ? player.slot
+  : player.status === 'substituted' && player.medical?.substitutionPending ? player.medical.injuredSlot ?? null : null;
 
 const rating = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const playerOption = (live: LivePlayer) => `${live.player.name} · ${POSITIONS[live.player.position]} · energia ${Math.round(live.energy)}% · ${live.actions.minutes > 0 ? `nota ${rating.format(live.rating)}` : 'sem nota'}`;
@@ -25,9 +30,12 @@ function RatingBadge({ player }: { player: LivePlayer }) {
   return <span className={`rating-badge rating-${band}`} aria-label={`Nota ${rating.format(player.rating)}`}>{rating.format(player.rating)}</span>;
 }
 
-export default function LiveDecisions({ match, managedClubId, onDecision, disabled = false, outgoingPlayerId, onOutgoingConsumed }: LiveDecisionsProps) {
+export default function LiveDecisions({ match, managedClubId, onDecision, disabled = false, outgoingPlayerId, onOutgoingConsumed, assistantName }: LiveDecisionsProps) {
   const id = useId();
   const team = match.home.id === managedClubId ? match.home : match.away.id === managedClubId ? match.away : undefined;
+  const gridEnabled = match.tacticalRules === 'manager-career-1';
+  const slots = team ? gridEnabled ? tacticalSlots(validateGridTactics(team.tactics)) : FORMATIONS[team.tactics.formation] : [];
+  const grid = team && gridEnabled ? gridSlots(team.tactics.gridFormation ?? team.tactics.formation, team.tactics.anchors) : null;
   // Invalidate both choices synchronously when a new match or substitution arrives.
   const scope = JSON.stringify([match.home.id, match.away.id, match.result.seed, managedClubId, team?.substitutions]);
   const [selection, setSelection] = useState({ scope, outgoingId: '', incomingId: '' });
@@ -36,14 +44,18 @@ export default function LiveDecisions({ match, managedClubId, onDecision, disabl
   const locked = disabled || match.status === 'finished';
   const limitReached = (team?.substitutions ?? 0) >= 5;
   const playing = Object.values(team?.players ?? {}).filter(player => player.status === 'playing' && player.slot !== null).sort((a, b) => a.slot! - b.slot!);
-  const outgoing = selection.scope === scope ? playing.find(player => player.player.id === selection.outgoingId) : undefined;
-  const keeperSlot = outgoing?.slot != null && team ? FORMATIONS[team.tactics.formation][outgoing.slot]?.position === 'GK' : undefined;
+  const medicalOut = Object.values(team?.players ?? {}).filter(player => player.status === 'substituted' && player.medical?.substitutionPending && outgoingSlot(player) !== null);
+  const eligibleOutgoing = [...playing, ...medicalOut];
+  const outgoing = selection.scope === scope ? eligibleOutgoing.find(player => player.player.id === selection.outgoingId) : undefined;
+  const slot = outgoing ? outgoingSlot(outgoing) : null;
+  const keeperSlot = slot !== null && team ? slots[slot]?.position === 'GK' : undefined;
   const reserves = Object.values(team?.players ?? {}).filter(player => player.status === 'bench');
-  const compatible = (player: LivePlayer) => keeperSlot !== undefined && (player.player.position === 'GK') === keeperSlot;
+  const compatible = (player: LivePlayer) => keeperSlot !== undefined && (player.player.position === 'GK') === keeperSlot
+    && (!match.medicalContext || (player.energy > 0 && !player.medical?.injury));
   const bench = reserves.filter(compatible);
   const incoming = selection.scope === scope ? bench.find(player => player.player.id === selection.incomingId) : undefined;
-  const removed = Object.values(team?.players ?? {}).filter(player => player.status === 'substituted' || player.status === 'sentOff');
-  const requestedPlayer = outgoingPlayerId ? playing.find(player => player.player.id === outgoingPlayerId) : undefined;
+  const removed = Object.values(team?.players ?? {}).filter(player => (player.status === 'substituted' && !player.medical?.substitutionPending) || player.status === 'sentOff');
+  const requestedPlayer = outgoingPlayerId ? eligibleOutgoing.find(player => player.player.id === outgoingPlayerId) : undefined;
 
   useEffect(() => {
     if (!outgoingPlayerId) { consumedRequest.current = null; return; }
@@ -62,15 +74,16 @@ export default function LiveDecisions({ match, managedClubId, onDecision, disabl
     pendingScope.current = null;
     setSelection(previous => {
       const current = team?.players[previous.outgoingId];
-      if (previous.scope !== scope || !current || current.status !== 'playing' || current.slot === null || locked || limitReached) {
+      if (previous.scope !== scope || !current || outgoingSlot(current) === null || locked || limitReached) {
         return previous.scope === scope && !previous.outgoingId && !previous.incomingId ? previous : { scope, outgoingId: '', incomingId: '' };
       }
       const reserve = team?.players[previous.incomingId];
-      const isKeeperSlot = FORMATIONS[team!.tactics.formation][current.slot]?.position === 'GK';
-      const validReserve = reserve?.status === 'bench' && (reserve.player.position === 'GK') === isKeeperSlot;
+      const isKeeperSlot = (gridEnabled ? tacticalSlots(validateGridTactics(team!.tactics)) : FORMATIONS[team!.tactics.formation])[outgoingSlot(current)!]?.position === 'GK';
+      const validReserve = reserve?.status === 'bench' && (reserve.player.position === 'GK') === isKeeperSlot
+        && (!match.medicalContext || (reserve.energy > 0 && !reserve.medical?.injury));
       return previous.incomingId && !validReserve ? { ...previous, incomingId: '' } : previous;
     });
-  }, [scope, team, locked, limitReached]);
+  }, [scope, team, locked, limitReached, gridEnabled]);
 
   if (!team) return null;
 
@@ -98,9 +111,27 @@ export default function LiveDecisions({ match, managedClubId, onDecision, disabl
   }
 
   return <RetroPanel title="Decisões da sua equipe" className="live-decisions">
-    <TacticsControls value={team.tactics} disabled={locked} idPrefix={`${id}-live`} onChange={tactics => {
-      if (!locked) onDecision({ type: 'tactics', tactics });
-    }} />
+    {assistantName && <p className="assistant-coach-indicator">Auxiliar: {assistantName}</p>}
+    {medicalOut.length > 0 && <section className="assistant-medical-details" aria-label="Atletas retirados por lesão">
+      <h3>Retirados por lesão</h3>
+      <ul className="coach-rosters-list">{medicalOut.map(player => <li key={player.player.id}><button type="button"
+        className={`roster-choice roster-choice-playing${outgoing?.player.id === player.player.id ? ' roster-choice-selected' : ''}`}
+        disabled={locked || limitReached} aria-pressed={outgoing?.player.id === player.player.id}
+        aria-label={`Substituir lesionado: ${player.player.name}`} onClick={() => selectOutgoing(player.player.id)}>
+        <span className="roster-choice-position">{POSITIONS[slots[outgoingSlot(player)!].position]}</span>
+        <span className="roster-choice-name">{player.player.name} — lesão; troca pendente</span>
+        <RatingBadge player={player} />
+      </button></li>)}</ul>
+    </section>}
+    <TacticsControls value={team.tactics} disabled={locked} idPrefix={`${id}-live`} gridEnabled={gridEnabled}
+      movableSlots={playing.map(player => player.slot!)}
+      slotLabels={slots.map((_, slot) => playing.find(player => player.slot === slot)?.player.name ?? 'Vaga livre')}
+      onMoveSlot={gridEnabled ? (slot, anchorId) => {
+        if (!locked && playing.some(player => player.slot === slot)) onDecision({ type: 'tactics', tactics: team.tactics, moveSlot: { slot, anchorId } });
+      } : undefined}
+      onChange={tactics => {
+        if (!locked) onDecision({ type: 'tactics', tactics });
+      }} />
     <div className="coach-rosters-tactics-help">
       <p><strong>Mentalidade:</strong> {mentalityHints[team.tactics.mentality]}</p>
       <p><strong>Estilo:</strong> {styleHints[team.tactics.style]}</p>
@@ -114,7 +145,7 @@ export default function LiveDecisions({ match, managedClubId, onDecision, disabl
           <button type="button" className={`roster-choice roster-choice-playing${outgoing?.player.id === player.player.id ? ' roster-choice-selected' : ''}`}
             disabled={locked || limitReached} aria-pressed={outgoing?.player.id === player.player.id}
             aria-label={`Selecionar para sair: ${playerOption(player)}`} onClick={() => selectOutgoing(player.player.id)}>
-            <span className="roster-choice-position">{POSITIONS[FORMATIONS[team.tactics.formation][player.slot!].position]} {player.slot! + 1}</span>
+            <span className="roster-choice-position">{grid?.[player.slot!].roleAlias ?? POSITIONS[slots[player.slot!].position]} {player.slot! + 1}</span>
             <span className="roster-choice-name">{player.player.name}</span>
             <span className="roster-choice-energy">Energia {Math.round(player.energy)}%</span>
             <RatingBadge player={player} />
@@ -146,7 +177,7 @@ export default function LiveDecisions({ match, managedClubId, onDecision, disabl
         <label htmlFor={`${id}-outgoing`}>Sai</label>
         <select id={`${id}-outgoing`} value={outgoing?.player.id ?? ''} onChange={event => selectOutgoing(event.target.value)}>
           <option value="">Escolher jogador em campo</option>
-          {playing.map(player => <option key={player.player.id} value={player.player.id}>{playerOption(player)}</option>)}
+          {eligibleOutgoing.map(player => <option key={player.player.id} value={player.player.id}>{playerOption(player)}{player.medical?.substitutionPending ? ' · lesionado' : ''}</option>)}
         </select>
         <label htmlFor={`${id}-incoming`}>Entra</label>
         <select id={`${id}-incoming`} value={incoming?.player.id ?? ''} disabled={!outgoing || locked || limitReached} onChange={event => setSelection({ scope, outgoingId: outgoing?.player.id ?? '', incomingId: event.target.value })}>
@@ -160,7 +191,7 @@ export default function LiveDecisions({ match, managedClubId, onDecision, disabl
     {removed.length > 0 && <section className="coach-rosters-removed">
       <h3>Fora da partida</h3>
       <ul className="removed-players">{removed.map(player => <li key={player.player.id}>
-        {player.player.name} — {player.status === 'sentOff' ? 'expulso' : 'substituído'}{player.leftAt !== null ? ` aos ${player.leftAt}′` : ''}; não pode retornar. Energia {Math.round(player.energy)}% · <RatingBadge player={player} />
+        {player.player.name} — {player.status === 'sentOff' ? 'expulso' : player.medical?.injury ? 'retirado por lesão' : 'substituído'}{player.leftAt !== null ? ` aos ${player.leftAt}′` : ''}; não pode retornar. Energia {Math.round(player.energy)}% · <RatingBadge player={player} />
       </li>)}</ul>
     </section>}
   </RetroPanel>;

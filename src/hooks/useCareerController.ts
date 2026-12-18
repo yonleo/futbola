@@ -16,11 +16,19 @@ import { createCalendarCareer, isCalendarCareer, advanceDay, resolveCalendarAIDa
 import { calendarCareerView, calendarDetailedView } from '../domain/calendarView';
 import { finalizeCalendarTransfer, toggleCalendarWatchlist } from '../domain/calendar';
 import { advanceToNextSeason, promoteYouthPlayer, releaseYouthPlayer } from '../domain/seasonTransition';
+import { signCommercialOffer, setTicketPrice, setMembershipPlan, type CommercialKind, type CommercialProfile, type MembershipPlan } from '../domain/commercial';
+import { proposeMarket, respondMarket } from '../domain/negotiation';
+import { setMarketListing, exerciseLoanOption, type DealKind, type MarketTerms } from '../domain/contracts';
+import { hireStaff, renewStaff, dismissStaff, type StaffTerms } from '../domain/staff';
+import { applyAssistantSuggestion } from '../domain/assistantAdvice';
+import { calendarMedicalPause, setCalendarSacrifice, medicallyAvailable, calendarNextFixture, stepCalendarMatchday, finishCalendarMatchday, acknowledgeCalendarMedicalPause } from '../domain/calendar';
+import { resignManager, applyManager, respondJobOffer, acknowledgeProfessional } from '../domain/managerCareer';
 const displayDate = (date: string) => date.split('-').reverse().join('/');
 
 interface State { calendar: CalendarCareer | null; calendarAdvancing: boolean; career: Career | null; detailed: DetailedCareer | null; session: RoundSession | null; detailedSession: DetailedRound | null; lastRound: DetailedRound | null; speed: '1' | '2' | '4' | '8'; paused: boolean; dirty: boolean; busy: boolean; status: string; error: string }
-type Action = { type: 'replace'; career: Career | DetailedCareer | CalendarCareer; imported: boolean } | { type: 'change'; career: Career } |
+type Action = {type:'staffHire';staffId:string;terms:StaffTerms} | {type:'staffRenew';staffId:string;terms:StaffTerms} | {type:'staffDismiss';staffId:string} | {type:'sacrifice';playerId:string;enabled:boolean} | {type:'assistantSuggestion';suggestionId:string} | {type:'medicalContinue'} | {type:'managerResign'} | {type:'managerApply';vacancyId:string} | {type:'managerOffer';offerId:string;accept:boolean} | {type:'managerAck';noticeId:string} | {type:'marketOffer';playerId:string;kind:DealKind;terms:MarketTerms} | {type:'marketRespond';negotiationId:string;response:'accept'|'reject'|'counter';terms?:MarketTerms} | {type:'marketListing';playerId:string;listing:'sale'|'loan'|null} | {type:'marketOption';playerId:string} | { type: 'replace'; career: Career | DetailedCareer | CalendarCareer; imported: boolean } | { type: 'change'; career: Career } |
   { type: 'nextSeason' } | { type: 'promoteYouth' | 'releaseYouth'; id: string } |
+  { type: 'commercial'; kind: CommercialKind; profile: CommercialProfile } | { type: 'ticket'; price: number } | { type: 'membership'; plan: MembershipPlan } |
   { type: 'attributes' } | { type: 'training'; focus: TrainingFocus } | { type: 'watch'; id: string } | { type: 'transfer'; id: string; amount: number } | { type: 'management' } | { type: 'speed'; speed: State['speed'] } | { type: 'tactics'; tactics: Tactics } | { type: 'decision'; command: MatchCommand } |
   { type: 'new' | 'migrate' | 'quick' | 'startLive' | 'tick' | 'step' | 'pause' | 'resume' | 'finish' | 'saved' | 'calendarStart' | 'calendarTick' | 'calendarStop' | 'calendarAck' } |
   { type: 'busy'; value: boolean } | { type: 'error'; error: unknown };
@@ -29,7 +37,7 @@ const active = (state: State) => state.calendarAdvancing || !!(state.session || 
 // The current UI is solo; the domain validates this explicit actor for every modern command.
 const actorFor = (career: DetailedCareer | CalendarCareer) => {
   const manager = career.humanManagers?.[0];
-  return manager ? { managerId: manager.id, clubId: manager.clubId } : undefined;
+  return manager && manager.clubId !== null ? { managerId: manager.id, clubId: manager.clubId } : undefined;
 };
 function calendarState(state: State, calendar: CalendarCareer, status = ''): State {
   return { ...state, calendar, career: calendarCareerView(calendar), detailed: null, dirty: true, error: '', status };
@@ -50,6 +58,31 @@ function completed(state: State, source: Career | DetailedCareer, lastRound: Det
 function reducer(state: State, action: Action): State {
   try {
     switch (action.type) {
+      case 'staffHire': case 'staffRenew': case 'staffDismiss': case 'sacrifice': case 'assistantSuggestion': {
+        if(!state.calendar?.staff||active(state)||state.busy)return state;
+        const c=state.calendar,actor=actorFor(c);if(!actor)throw new Error('Treinador sem autoridade de clube.');
+        const next=action.type==='staffHire'?hireStaff(c,actor,action.staffId,action.terms):action.type==='staffRenew'?renewStaff(c,actor,action.staffId,action.terms):action.type==='staffDismiss'?dismissStaff(c,actor,action.staffId):action.type==='assistantSuggestion'?applyAssistantSuggestion(c,actor,action.suggestionId):setCalendarSacrifice(c,actor,action.playerId,calendarNextFixture(c,actor.clubId)?.id??'',action.enabled);
+        return calendarState(state,next,'Comissão técnica e planejamento atualizados.');
+      }
+      case 'medicalContinue': {
+        if(!state.calendar?.medical||!state.detailedSession)return state;
+        return {...state,detailedSession:acknowledgeCalendarMedicalPause(state.detailedSession as CalendarMatchday),paused:true,status:'Equipe continuará com a vaga médica desocupada.'};
+      }
+      case 'managerResign': case 'managerApply': case 'managerOffer': case 'managerAck': {
+        if (!state.calendar?.professional || active(state) || state.busy) return state;
+        const c=state.calendar, id=c.humanManagers[0].id;
+        const next=action.type==='managerResign'?resignManager(c,id):action.type==='managerApply'?applyManager(c,id,action.vacancyId):action.type==='managerOffer'?respondJobOffer(c,id,action.offerId,action.accept):acknowledgeProfessional(c,id,action.noticeId);
+        return calendarState(state,next,'Carreira profissional atualizada.');
+      }
+      case 'marketOffer': case 'marketRespond': case 'marketListing': case 'marketOption': {
+        if (!state.calendar?.market || active(state) || state.busy) return state;
+        const c = state.calendar, actor = actorFor(c)!;
+        const next = action.type === 'marketOffer' ? proposeMarket(c,actor,action.playerId,action.kind,action.terms)
+          : action.type === 'marketRespond' ? respondMarket(c,actor,action.negotiationId,action.response,action.terms)
+          : action.type === 'marketListing' ? setMarketListing(c,actor,action.playerId,action.listing)
+          : exerciseLoanOption(c,actor,action.playerId);
+        return calendarState(state,next,'Mercado atualizado. Respostas seguem o calendário.');
+      }
       case 'replace': {
         if (active(state)) return state;
         if (isCalendarCareer(action.career)) return { ...calendarState(initial, action.career, action.imported ? 'Carreira carregada.' : 'Carreira iniciada. Avance o calendário até o próximo jogo.'), dirty: !action.imported };
@@ -100,6 +133,19 @@ function reducer(state: State, action: Action): State {
         const detailed = finalizeTransfer(state.detailed, action.id, action.amount, active(state), actorFor(state.detailed));
         return { ...state, detailed, career: careerView(detailed), dirty: true, error: '', status: 'Transferência concluída. Jogador disponível no elenco.' };
       }
+      case 'commercial': {
+        if (!state.calendar?.living || active(state) || state.busy) return state;
+        return calendarState(state, signCommercialOffer(state.calendar, actorFor(state.calendar)!, action.kind, action.profile), 'Contrato comercial assinado.');
+      }
+      case 'ticket': {
+        if (!state.calendar?.living || active(state) || state.busy) return state;
+        if (!Number.isSafeInteger(action.price) || action.price < 0) throw new Error('Informe um ingresso em reais inteiros, maior ou igual a zero.');
+        return calendarState(state, setTicketPrice(state.calendar, actorFor(state.calendar)!, action.price), 'Preço do ingresso atualizado.');
+      }
+      case 'membership': {
+        if (!state.calendar?.living || active(state) || state.busy) return state;
+        return calendarState(state, setMembershipPlan(state.calendar, actorFor(state.calendar)!, action.plan), 'Estratégia de sócio-torcedor atualizada.');
+      }
       case 'nextSeason': {
         if (!state.calendar || active(state) || state.busy) return state;
         const calendar = advanceToNextSeason(state.calendar);
@@ -124,6 +170,8 @@ function reducer(state: State, action: Action): State {
       case 'calendarAck': {
         if (!state.calendar || active(state)) return state;
         const pause = calendarPauseReason(state.calendar);
+        if (pause?.decisionKind === 'employment') return state;
+        if (pause?.decisionKind === 'notice' && pause.managerId && pause.eventId) return calendarState(state,acknowledgeProfessional(state.calendar,pause.managerId,pause.eventId),'Aviso reconhecido.');
         return pause?.eventId ? calendarState(state, acknowledgeCalendarEvent(state.calendar, actorFor(state.calendar)!, pause.eventId), 'Evento reconhecido.') : state;
       }
       case 'speed': return { ...state, speed: action.speed };
@@ -139,13 +187,15 @@ function reducer(state: State, action: Action): State {
         if (!state.detailedSession || !state.career) return state;
         const match = state.detailedSession.matches.find(item => [item.state.home.id, item.state.away.id].includes(state.career!.managedClubId));
         if (!match) return state;
-        return { ...state, calendarAdvancing: false, paused: true, detailedSession: pauseRound(decideRound(state.detailedSession, { fixtureId: match.fixtureId, command: action.command, ...actorFor((state.calendar ?? state.detailed)!) })), dirty: true, error: '', status: 'Decisão aplicada à partida. Rodada pausada para revisar.' };
+        const decided=pauseRound(decideRound(state.detailedSession,{fixtureId:match.fixtureId,command:action.command,...actorFor((state.calendar??state.detailed)!)}));
+        const detailedSession=state.calendar?.medical?{...decided,medicalPause:calendarMedicalPause(decided as CalendarMatchday)}:decided;
+        return {...state,calendarAdvancing:false,paused:true,detailedSession,dirty:true,error:'',status:'Decisão aplicada à partida. Rodada pausada para revisar.'};
       }
       case 'busy': return { ...state, busy: action.value };
       case 'error': throw action.error;
       case 'saved': return { ...state, dirty: false, error: '', status: 'Arquivo gerado. Confira o download.' };
       case 'quick': {
-        if (state.calendar && !active(state) && !state.busy) { const finished = finishRound(startCalendarMatchday(state.calendar)); return completedCalendar(state, commitCalendarMatchday(state.calendar, finished as CalendarMatchday), finished); }
+        if (state.calendar && !active(state) && !state.busy) { const session=startCalendarMatchday(state.calendar),finished=state.calendar.medical?finishCalendarMatchday(session):finishRound(session); return finished.status==='finished'?completedCalendar(state,commitCalendarMatchday(state.calendar,finished as CalendarMatchday),finished):{...state,detailedSession:finished,lastRound:null,paused:true,dirty:true,error:'',status:'Lesão em campo: decisão médica necessária.'}; }
         if (!state.career || active(state) || state.busy) return state;
         if (!state.detailed) return completed(state, advanceRound(state.career));
         const detailed = prepareNextRound(state.detailed);
@@ -161,13 +211,13 @@ function reducer(state: State, action: Action): State {
           lastRound: null, paused: false, dirty: true, status: 'Rodada ao vivo iniciada. Você pode consultar as outras abas.', error: '' };
       }
       case 'pause': return { ...state, calendarAdvancing: false, paused: true, detailedSession: state.detailedSession ? pauseRound(state.detailedSession) : null };
-      case 'resume': return { ...state, paused: false, detailedSession: state.detailedSession ? resumeRound(state.detailedSession) : null };
+      case 'resume': if(state.calendar?.medical&&(state.detailedSession as CalendarMatchday|null)?.medicalPause)return state; return { ...state, paused: false, detailedSession: state.detailedSession ? resumeRound(state.detailedSession) : null };
       case 'tick': if (state.paused) return state;
       // Passo manual retoma somente para avançar um minuto e volta à pausa.
       case 'step': {
         if (action.type === 'step' && !state.paused) return state;
         if (!state.career) return state;
-        if (state.calendar && state.detailedSession) { const session = stepMinute(resumeRound(state.detailedSession)); return session.status === 'finished' ? completedCalendar(state, commitCalendarMatchday(state.calendar, session as CalendarMatchday), session) : { ...state, detailedSession: state.paused ? pauseRound(session) : session }; }
+        if (state.calendar && state.detailedSession) { const session = state.calendar.medical?stepCalendarMatchday(state.detailedSession as CalendarMatchday):stepMinute(resumeRound(state.detailedSession)); return session.status === 'finished' ? completedCalendar(state, commitCalendarMatchday(state.calendar, session as CalendarMatchday), session) : { ...state, detailedSession: state.paused ? pauseRound(session) : session,paused:state.paused||!!(session as CalendarMatchday).medicalPause }; }
         if (state.detailed && state.detailedSession) {
           const session = stepMinute(resumeRound(state.detailedSession));
           return session.status === 'finished' ? completed(state, commitRound(state.detailed, session), session) : { ...state, detailedSession: state.paused ? pauseRound(session) : session };
@@ -177,7 +227,7 @@ function reducer(state: State, action: Action): State {
         return session.minute === 90 ? completed(state, commitRoundSession(state.career, session)) : { ...state, session };
       }
       case 'finish': {
-        if (state.calendar && state.detailedSession) { const finished = finishRound(state.detailedSession); return completedCalendar(state, commitCalendarMatchday(state.calendar, finished as CalendarMatchday), finished); }
+        if (state.calendar && state.detailedSession) { const finished=state.calendar.medical?finishCalendarMatchday(state.detailedSession as CalendarMatchday):finishRound(state.detailedSession); return finished.status==='finished'?completedCalendar(state,commitCalendarMatchday(state.calendar,finished as CalendarMatchday),finished):{...state,detailedSession:finished,paused:true,status:'Lesão em campo: decisão médica necessária.'}; }
         if (state.detailed && state.detailedSession) { const finished = finishRound(state.detailedSession); return completed(state, commitRound(state.detailed, finished), finished); }
         return !state.career || !state.session ? state : completed(state, commitRoundSession(state.career, finishRoundSession(state.session)));
       }
@@ -186,7 +236,7 @@ function reducer(state: State, action: Action): State {
     return { ...state, calendarAdvancing: false, paused: true, detailedSession: state.detailedSession ? pauseRound(state.detailedSession) : null, error: reason instanceof Error ? reason.message : 'Não foi possível concluir. Tente novamente.', status: '' };
   }
 }
-export function useCareerController(dataset: Dataset | ModernDataset) {
+export function useCareerController(dataset: Dataset | ModernDataset | null) {
   const [state, dispatch] = useReducer(reducer, initial);
   const [view, setView] = useState<View>('squad');
   const [gamesRound, setGamesRound] = useState(1);
@@ -214,9 +264,9 @@ export function useCareerController(dataset: Dataset | ModernDataset) {
   const focusHeading = () => requestAnimationFrame(() => headingRef.current?.focus());
   const fail = (error: unknown) => dispatch({ type: 'error', error });
   function start(id: string) {
-    if (isActive || state.busy) return;
+    if (isActive || state.busy || !dataset) return;
     try {
-      const career = createCalendarCareer(dataset, id, crypto.getRandomValues(new Uint32Array(1))[0], 'Treinador solo');
+      const career = createCalendarCareer(dataset, id, crypto.getRandomValues(new Uint32Array(1))[0], 'Treinador solo', undefined, 'global-competitions-1');
       dispatch({ type: 'replace', career, imported: false }); setView('squad'); setGamesRound(1); focusHeading();
     } catch (reason) { fail(reason); }
   }
@@ -229,14 +279,14 @@ export function useCareerController(dataset: Dataset | ModernDataset) {
     dispatch({ type: 'new' }); setView('squad'); focusHeading();
   }
   function save() {
-    if (!state.career || state.busy || isActive) return;
+    if ((!state.career && !state.calendar) || state.busy || isActive) return;
     try {
-      const blob = new Blob([encodeCareerSave(state.calendar ?? state.detailed ?? state.career)], { type: 'application/json' });
+      const blob = new Blob([encodeCareerSave((state.calendar ?? state.detailed ?? state.career)!)], { type: 'application/json' });
       const limit = state.calendar || state.detailed ? 32 : 8;
       if (blob.size > limit * 1024 * 1024) throw new Error(`O arquivo excede o limite de ${limit} MB.`);
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a'); anchor.href = url;
-      anchor.download = state.calendar ? `brasfoot-calendario-${state.calendar.currentDate}.json` : `brasfoot-${state.detailed ? 'detalhado-' : ''}${state.career.competition.season}-rodada-${state.career.round - 1}.json`;
+      anchor.download = state.calendar ? `brasfoot-calendario-${state.calendar.currentDate}.json` : `brasfoot-${state.detailed ? 'detalhado-' : ''}${state.career!.competition.season}-rodada-${state.career!.round - 1}.json`;
       document.body.appendChild(anchor); anchor.click(); anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
       dispatch({ type: 'saved' });
@@ -252,7 +302,7 @@ export function useCareerController(dataset: Dataset | ModernDataset) {
       const career = decodeCareerSave(text);
       const latest = current.current;
       if (active(latest)) return;
-      if (latest.career && !window.confirm(latest.dirty ? 'Substituir a carreira pelo arquivo? Há progresso não exportado.' : 'Substituir a carreira atual pelo arquivo?')) return;
+      if ((latest.career || latest.calendar) && !window.confirm(latest.dirty ? 'Substituir a carreira pelo arquivo? Há progresso não exportado.' : 'Substituir a carreira atual pelo arquivo?')) return;
       dispatch({ type: 'replace', career, imported: true }); setView('squad'); setGamesRound(Math.max(1, isCalendarCareer(career) ? 1 : career.round - 1)); focusHeading();
     } catch (reason) { fail(reason); }
     finally { dispatch({ type: 'busy', value: false }); }
@@ -266,8 +316,18 @@ export function useCareerController(dataset: Dataset | ModernDataset) {
   const displayDetailed = managerState && state.detailed ? { ...state.detailed, tactics: managerState.tactics, lineup: managerState.lineup,
     attributeDevelopment: state.detailed.attributeDevelopment ? { ...state.detailed.attributeDevelopment, focus: managerState.trainingFocus } : undefined } : visibleDetailed;
   return { ...state, detailed: visibleDetailed, displayDetailed, active: isActive, view, setView, gamesRound, setGamesRound, headingRef, fileInput, club,
-    lineupError: state.career && club ? validateLineup(club, state.career.lineup) || suspensionError : null,
+    lineupError: state.career && club ? validateLineup(club, state.career.lineup) || suspensionError || (state.calendar?.medical&&state.career.lineup.some(id=>!medicallyAvailable(state.calendar!,id,club.id,calendarNextFixture(state.calendar!,club.id)?.id))?'Há atleta afastado ou em transição sem autorização de sacrifício.':null) : null,
     start, migrate, newCareer, save, load,
+    hireStaff:(staffId:string,terms:StaffTerms)=>dispatch({type:'staffHire',staffId,terms}),
+    renewStaff:(staffId:string,terms:StaffTerms)=>dispatch({type:'staffRenew',staffId,terms}),
+    dismissStaff:(staffId:string)=>dispatch({type:'staffDismiss',staffId}),
+    assistantSuggestion:(suggestionId:string)=>dispatch({type:'assistantSuggestion',suggestionId}),
+    sacrificePlayer:(playerId:string,enabled:boolean)=>{if(!enabled||window.confirm('Escalar no sacrifício até a próxima partida? O atleta terá redução física e risco elevado de recaída ou agravamento. A autorização termina após esse jogo, alta ou saída do atleta.'))dispatch({type:'sacrifice',playerId,enabled});},
+    medicalContinue:()=>dispatch({type:'medicalContinue'}),
+    resignManager: () => { if (!isActive && !state.busy && window.confirm('Pedir demissão? Você perderá a autoridade sobre este clube e poderá buscar uma vaga sem encerrar a carreira.')) dispatch({type:'managerResign'}); },
+    applyJob: (vacancyId:string) => dispatch({type:'managerApply',vacancyId}),
+    respondJob: (offerId:string,accept:boolean) => dispatch({type:'managerOffer',offerId,accept}),
+    acknowledgeProfessional: (noticeId:string) => dispatch({type:'managerAck',noticeId}),
     advanceSeason: () => {
       if (state.calendar && !isActive && !state.busy && window.confirm(`Avançar para a temporada ${state.calendar.seasonYear + 1}? O histórico será arquivado e os elencos/competições serão atualizados. Exporte um backup se desejar.`)) {
         dispatch({ type: 'nextSeason' }); setView('club');
@@ -283,10 +343,17 @@ export function useCareerController(dataset: Dataset | ModernDataset) {
     activateManagement: () => { if (!isActive && !state.busy && window.confirm('Ativar gestão com economia simulada provisória e motor detalhado? Os próximos saves serão v3, sem conversão de volta. Exporte um backup antes, se desejar.')) dispatch({ type: 'management' }); },
     watchPlayer: (id: string) => dispatch({ type: 'watch', id }),
     transferPlayer: (id: string, amount: number) => dispatch({ type: 'transfer', id, amount }),
+    marketOffer: (playerId:string,kind:DealKind,terms:MarketTerms) => dispatch({type:'marketOffer',playerId,kind,terms}),
+    marketRespond: (negotiationId:string,response:'accept'|'reject'|'counter',terms?:MarketTerms) => dispatch({type:'marketRespond',negotiationId,response,terms}),
+    marketListing: (playerId:string,listing:'sale'|'loan'|null) => dispatch({type:'marketListing',playerId,listing}),
+    marketOption: (playerId:string) => dispatch({type:'marketOption',playerId}),
+    signCommercial: (kind: CommercialKind, profile: CommercialProfile) => dispatch({ type: 'commercial', kind, profile }),
+    changeTicketPrice: (price: number) => dispatch({ type: 'ticket', price }),
+    changeMembershipPlan: (plan: MembershipPlan) => dispatch({ type: 'membership', plan }),
     changeCareer: (career: Career) => dispatch({ type: 'change', career }),
     changeTactics: (tactics: Tactics) => dispatch({ type: 'tactics', tactics }),
     decision: (command: MatchCommand) => dispatch({ type: 'decision', command }),
-    quickRound: () => dispatch({ type: 'quick' }),
+    quickRound: () => {dispatch({ type: 'quick' });if(state.calendar?.medical)setView('round');},
     startLive: () => { dispatch({ type: 'startLive' }); setView('round'); },
     pause: () => dispatch({ type: 'pause' }), resume: () => dispatch({ type: 'resume' }),
     setSpeed: (speed: State['speed']) => dispatch({ type: 'speed', speed }),

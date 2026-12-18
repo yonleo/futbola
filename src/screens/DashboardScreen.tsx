@@ -1,12 +1,15 @@
 import type { Career, Fixture } from '../domain/types';
+import type { CalendarCareer } from '../domain/calendarTypes';
+import { reputationTier } from '../domain/reputation';
 import { ClubName } from '../components/ClubName';
 import { MatchDetails } from '../components/MatchDetails';
 import RetroPanel from '../components/layout/RetroPanel';
 import RetroTable from '../components/layout/RetroTable';
 
-export default function DashboardScreen({ career, onSquad, currentDate }: { career: Career; onSquad: () => void; currentDate?: string }) {
+export default function DashboardScreen({ calendar, career, onSquad, currentDate }: { calendar?: CalendarCareer | null; career: Career; onSquad: () => void; currentDate?: string }) {
   const club = career.clubs.find(item => item.id === career.managedClubId);
   if (!club) return <p className="error" role="alert">Clube da carreira não encontrado.</p>;
+  const living = calendar?.living?.clubs[club.id];
   const clubs = new Map(career.clubs.map(item => [item.id, item]));
   const ownMatches = career.fixtures.filter(fixture => fixture.homeId === club.id || fixture.awayId === club.id);
   const upcoming = ownMatches.filter(fixture => !fixture.result).sort((a, b) => a.date && b.date ? a.date.localeCompare(b.date) : a.round - b.round).slice(0, 5);
@@ -14,6 +17,8 @@ export default function DashboardScreen({ career, onSquad, currentDate }: { care
   const remaining = career.fixtures.filter(fixture => !fixture.result);
   const nextRound = remaining.length ? Math.min(...remaining.map(fixture => fixture.round)) : null;
   const hasBye = !currentDate && nextRound !== null && !ownMatches.some(fixture => fixture.round === nextRound);
+  const postponements = (calendar?.global?.postponements ?? []).filter(item => item.clubIds.includes(club.id)).slice(-5).reverse();
+  const dateLabel = (date: string) => date.split('-').reverse().join('/');
   return <div className="dashboard-layout">
     <RetroPanel title="Meu clube" className="club-overview" aside={<button type="button" onClick={onSquad}>Ver elenco e tática</button>}>
       <div className="club-overview-name"><ClubName club={club} /></div>
@@ -22,9 +27,31 @@ export default function DashboardScreen({ career, onSquad, currentDate }: { care
         <div><dt>Estádio</dt><dd>{club.stadium}</dd></div>
         <div><dt>Capacidade</dt><dd>{club.capacity.toLocaleString('pt-BR')} pessoas</dd></div>
         <div><dt>Competição</dt><dd>{career.competition.name} · {career.competition.season}</dd></div>
+        {living && <>
+          <div><dt>Reputação do clube</dt><dd>{living.reputation.value.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} / 100 · {reputationTier(living.reputation.value)}</dd></div>
+          <div><dt>Aprovação da diretoria</dt><dd>{living.board.boardApproval.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} / 100</dd></div>
+          <div><dt>Aprovação da torcida</dt><dd>{living.board.fanApproval.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} / 100</dd></div>
+          <div><dt>Meta na liga</dt><dd>{living.board.targetPosition}º lugar</dd></div>
+        </>}
       </dl>
+      {living && <section aria-label="Avisos da diretoria e da torcida">
+        <h3>Avisos</h3>
+        {living.commercial.boycott && <p role="status">Torcida em boicote: reveja a política de ingressos.</p>}
+        {living.board.warnings.length ? <ul>{living.board.warnings.map((warning, index) => <li key={`${warning.type}-${index}`}>{warning.message}</li>)}</ul> : <p className="muted">Nenhum aviso no momento.</p>}
+      </section>}
     </RetroPanel>
     <RetroPanel title="Próximos confrontos" className="upcoming-matches">
+      {postponements.length > 0 && <section className="global-postponements" aria-label="Remarcações do seu clube">
+        <h3>Jogos remarcados</h3>
+        <ul>{postponements.map(item => {
+          const fixture = calendar?.fixtures.find(match => match.id === item.fixtureId);
+          return <li key={item.id}>
+            {fixture ? `${clubs.get(fixture.homeId)?.name ?? fixture.homeId} × ${clubs.get(fixture.awayId)?.name ?? fixture.awayId}` : 'Partida do clube'}
+            {' · '}<time dateTime={item.from}>{dateLabel(item.from)}</time>{' para '}<time dateTime={item.to}>{dateLabel(item.to)}</time>
+            {' · '}{item.reason}
+          </li>;
+        })}</ul>
+      </section>}
       {hasBye && <p className="muted">Seu clube folga na rodada {nextRound}.</p>}
       {upcoming.length ? <RetroTable<Fixture>
         caption={`Próximos confrontos de ${club.name}`}
