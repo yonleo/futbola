@@ -23,10 +23,13 @@ import { hireStaff, renewStaff, dismissStaff, type StaffTerms } from '../domain/
 import { applyAssistantSuggestion } from '../domain/assistantAdvice';
 import { calendarMedicalPause, setCalendarSacrifice, medicallyAvailable, calendarNextFixture, stepCalendarMatchday, finishCalendarMatchday, acknowledgeCalendarMedicalPause } from '../domain/calendar';
 import { resignManager, applyManager, respondJobOffer, acknowledgeProfessional } from '../domain/managerCareer';
+import { setCalendarSetPieceTakers } from '../domain/calendar';
+import { startStadiumExpansion, type StadiumExpansionSize } from '../domain/calendarEconomy';
+import type { SetPieceTakers } from '../domain/detailedTypes';
 const displayDate = (date: string) => date.split('-').reverse().join('/');
 
 interface State { calendar: CalendarCareer | null; calendarAdvancing: boolean; career: Career | null; detailed: DetailedCareer | null; session: RoundSession | null; detailedSession: DetailedRound | null; lastRound: DetailedRound | null; speed: '1' | '2' | '4' | '8'; paused: boolean; dirty: boolean; busy: boolean; status: string; error: string }
-type Action = {type:'staffHire';staffId:string;terms:StaffTerms} | {type:'staffRenew';staffId:string;terms:StaffTerms} | {type:'staffDismiss';staffId:string} | {type:'sacrifice';playerId:string;enabled:boolean} | {type:'assistantSuggestion';suggestionId:string} | {type:'medicalContinue'} | {type:'managerResign'} | {type:'managerApply';vacancyId:string} | {type:'managerOffer';offerId:string;accept:boolean} | {type:'managerAck';noticeId:string} | {type:'marketOffer';playerId:string;kind:DealKind;terms:MarketTerms} | {type:'marketRespond';negotiationId:string;response:'accept'|'reject'|'counter';terms?:MarketTerms} | {type:'marketListing';playerId:string;listing:'sale'|'loan'|null} | {type:'marketOption';playerId:string} | { type: 'replace'; career: Career | DetailedCareer | CalendarCareer; imported: boolean } | { type: 'change'; career: Career } |
+type Action = {type:'setPieceTakers';takers:SetPieceTakers} | {type:'stadiumExpansion';size:StadiumExpansionSize} | {type:'staffHire';staffId:string;terms:StaffTerms} | {type:'staffRenew';staffId:string;terms:StaffTerms} | {type:'staffDismiss';staffId:string} | {type:'sacrifice';playerId:string;enabled:boolean} | {type:'assistantSuggestion';suggestionId:string} | {type:'medicalContinue'} | {type:'managerResign'} | {type:'managerApply';vacancyId:string} | {type:'managerOffer';offerId:string;accept:boolean} | {type:'managerAck';noticeId:string} | {type:'marketOffer';playerId:string;kind:DealKind;terms:MarketTerms} | {type:'marketRespond';negotiationId:string;response:'accept'|'reject'|'counter';terms?:MarketTerms} | {type:'marketListing';playerId:string;listing:'sale'|'loan'|null} | {type:'marketOption';playerId:string} | { type: 'replace'; career: Career | DetailedCareer | CalendarCareer; imported: boolean } | { type: 'change'; career: Career } |
   { type: 'nextSeason' } | { type: 'promoteYouth' | 'releaseYouth'; id: string } |
   { type: 'commercial'; kind: CommercialKind; profile: CommercialProfile } | { type: 'ticket'; price: number } | { type: 'membership'; plan: MembershipPlan } |
   { type: 'attributes' } | { type: 'training'; focus: TrainingFocus } | { type: 'watch'; id: string } | { type: 'transfer'; id: string; amount: number } | { type: 'management' } | { type: 'speed'; speed: State['speed'] } | { type: 'tactics'; tactics: Tactics } | { type: 'decision'; command: MatchCommand } |
@@ -58,6 +61,12 @@ function completed(state: State, source: Career | DetailedCareer, lastRound: Det
 function reducer(state: State, action: Action): State {
   try {
     switch (action.type) {
+      case 'setPieceTakers': case 'stadiumExpansion': {
+        if (!state.calendar || active(state) || state.busy) return state;
+        const actor = actorFor(state.calendar); if (!actor) throw new Error('Treinador sem autoridade de clube.');
+        const calendar = action.type === 'setPieceTakers' ? setCalendarSetPieceTakers(state.calendar,actor,action.takers) : startStadiumExpansion(state.calendar,actor,action.size);
+        return calendarState(state,calendar,action.type === 'setPieceTakers' ? 'Preferências de cobradores atualizadas.' : 'Obra iniciada. A capacidade atual permanece disponível até a entrega.');
+      }
       case 'staffHire': case 'staffRenew': case 'staffDismiss': case 'sacrifice': case 'assistantSuggestion': {
         if(!state.calendar?.staff||active(state)||state.busy)return state;
         const c=state.calendar,actor=actorFor(c);if(!actor)throw new Error('Treinador sem autoridade de clube.');
@@ -240,6 +249,7 @@ export function useCareerController(dataset: Dataset | ModernDataset | null) {
   const [state, dispatch] = useReducer(reducer, initial);
   const [view, setView] = useState<View>('squad');
   const [gamesRound, setGamesRound] = useState(1);
+  const [careerIdentity,setCareerIdentity] = useState(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const current = useRef(state); current.current = state;
@@ -266,8 +276,8 @@ export function useCareerController(dataset: Dataset | ModernDataset | null) {
   function start(id: string) {
     if (isActive || state.busy || !dataset) return;
     try {
-      const career = createCalendarCareer(dataset, id, crypto.getRandomValues(new Uint32Array(1))[0], 'Treinador solo', undefined, 'global-competitions-1');
-      dispatch({ type: 'replace', career, imported: false }); setView('squad'); setGamesRound(1); focusHeading();
+      const career = createCalendarCareer(dataset, id, crypto.getRandomValues(new Uint32Array(1))[0], 'Treinador solo', undefined, 'ux-stadium-setpieces-1');
+      setCareerIdentity(value=>value+1); dispatch({ type: 'replace', career, imported: false }); setView('squad'); setGamesRound(1); focusHeading();
     } catch (reason) { fail(reason); }
   }
   function migrate() {
@@ -303,7 +313,7 @@ export function useCareerController(dataset: Dataset | ModernDataset | null) {
       const latest = current.current;
       if (active(latest)) return;
       if ((latest.career || latest.calendar) && !window.confirm(latest.dirty ? 'Substituir a carreira pelo arquivo? Há progresso não exportado.' : 'Substituir a carreira atual pelo arquivo?')) return;
-      dispatch({ type: 'replace', career, imported: true }); setView('squad'); setGamesRound(Math.max(1, isCalendarCareer(career) ? 1 : career.round - 1)); focusHeading();
+      setCareerIdentity(value=>value+1); dispatch({ type: 'replace', career, imported: true }); setView('squad'); setGamesRound(Math.max(1, isCalendarCareer(career) ? 1 : career.round - 1)); focusHeading();
     } catch (reason) { fail(reason); }
     finally { dispatch({ type: 'busy', value: false }); }
   }
@@ -315,9 +325,11 @@ export function useCareerController(dataset: Dataset | ModernDataset | null) {
   // Read-only adapter for old pregame controls, never passed to save/commit.
   const displayDetailed = managerState && state.detailed ? { ...state.detailed, tactics: managerState.tactics, lineup: managerState.lineup,
     attributeDevelopment: state.detailed.attributeDevelopment ? { ...state.detailed.attributeDevelopment, focus: managerState.trainingFocus } : undefined } : visibleDetailed;
-  return { ...state, detailed: visibleDetailed, displayDetailed, active: isActive, view, setView, gamesRound, setGamesRound, headingRef, fileInput, club,
+  return { ...state, careerIdentity, detailed: visibleDetailed, displayDetailed, active: isActive, view, setView, gamesRound, setGamesRound, headingRef, fileInput, club,
     lineupError: state.career && club ? validateLineup(club, state.career.lineup) || suspensionError || (state.calendar?.medical&&state.career.lineup.some(id=>!medicallyAvailable(state.calendar!,id,club.id,calendarNextFixture(state.calendar!,club.id)?.id))?'Há atleta afastado ou em transição sem autorização de sacrifício.':null) : null,
     start, migrate, newCareer, save, load,
+    setPieceTakers:(takers:SetPieceTakers)=>dispatch({type:'setPieceTakers',takers}),
+    startStadiumExpansion:(size:StadiumExpansionSize)=>dispatch({type:'stadiumExpansion',size}),
     hireStaff:(staffId:string,terms:StaffTerms)=>dispatch({type:'staffHire',staffId,terms}),
     renewStaff:(staffId:string,terms:StaffTerms)=>dispatch({type:'staffRenew',staffId,terms}),
     dismissStaff:(staffId:string)=>dispatch({type:'staffDismiss',staffId}),

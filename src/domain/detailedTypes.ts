@@ -6,6 +6,8 @@ export type SimulationModel = 'attributes-1' | 'events-1' | 'legacy';
 export type Zone = 'defensive' | 'midfield' | 'attacking';
 export type Phase = 'recovery' | 'progression' | 'creation' | 'finish' | 'restart';
 export type Side = 'home' | 'away';
+export interface SetPieceTakers { penalty?: string | null; freeKick?: string | null; corner?: string | null }
+export interface MatchSetPieceContext { rules: 'ux-stadium-setpieces-1'; home?: SetPieceTakers; away?: SetPieceTakers }
 export interface LivePlayer {
   player: Player;
   energy: number;
@@ -24,6 +26,7 @@ export interface LiveTeam {
   players: Record<string, LivePlayer>;
   substitutions: number;
   ai: boolean;
+  setPieceTakers?: SetPieceTakers;
   managerProfile?: import('./managers').ManagerProfile;
   aiReaction?: { goals: number; reds: number; critical: string[]; lastMinute: number };
 }
@@ -100,8 +103,9 @@ export interface DetailedMatch {
   decisions: { minute: number; side: Side; command: MatchCommand }[];
   tacticalRules?: 'manager-career-1';
   medicalContext?: MatchMedicalContext;
+  setPieceContext?: MatchSetPieceContext;
 }
-export type MatchCommand = { type: 'tactics'; tactics: Tactics; moveSlot?: { slot: number; anchorId: string } } |
+export type MatchCommand = { type: 'tactics'; tactics: Tactics; moveSlot?: { slot: number; anchorId: string }; setPieceTakers?: SetPieceTakers } |
   { type: 'substitute'; outgoingId: string; incomingId: string };
 export interface MatchMedicalContext {
   rules: 'staff-injuries-1'; date: string; fixtureId: string;
@@ -124,6 +128,7 @@ export interface MatchOptions {
   homeManagerProfile?: import('./managers').ManagerProfile;
   awayManagerProfile?: import('./managers').ManagerProfile;
   medicalContext?: MatchMedicalContext;
+  setPieceContext?: MatchSetPieceContext;
 }
 export interface PitchPlayer extends FormationSlot { id: string; energy: number; rating: number }
 export interface PlayerCareerRecord {
@@ -137,7 +142,7 @@ export interface PlayerCareerRecord {
 }
 // Migração explícita: origin preserva integralmente o estado mvp-1 no ponto da migração.
 // Resultados novos não são convertidos em gols/chutes fictícios do formato antigo.
-export interface ManagerState { lineup: string[]; tactics: Tactics; trainingFocus: import('./development').TrainingFocus }
+export interface ManagerState { lineup: string[]; tactics: Tactics; trainingFocus: import('./development').TrainingFocus; setPieceTakers?: SetPieceTakers }
 export interface ModernCareer extends DetailedCareer {
   architectureVersion: 'multi-club-1'; schemaVersion: 3;
   competitions: Competition[]; humanManagers: HumanManager[]; managerStates: Record<string, ManagerState>;

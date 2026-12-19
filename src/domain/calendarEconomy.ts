@@ -3,10 +3,11 @@ import type { CalendarCareer, CalendarActor } from './calendarTypes';
 import type { Club } from './types';
 import { playerSalary, playerValue } from './management';
 import { leagueStandings } from './competitions';
-import { calendarCompetitions, calendarFinancialPlayers, calendarCurrentClubs } from './calendar';
+import { calendarCompetitions, calendarFinancialPlayers, calendarCurrentClubs, appendCalendarTransition } from './calendar';
 import { ticketReaction, recommendedTicket, livingMonthIncome, livingMatchReputation } from './commercial';
 import { starOffFieldMultiplier } from './stars';
-import { contractWages } from './contracts';
+import { contractWages, marketReservedCash } from './contracts';
+import { addDays } from './dates';
 import { professionalPayroll } from './managerCareer';
 import { staffWages } from './staff';
 import { changeFanApproval } from './board';
@@ -16,7 +17,8 @@ export interface CalendarLedgerEntry {
   date: string;
   sequence: number;
   clubId: string;
-  type: 'transfer' | 'ticket' | 'wages' | 'prize' | 'reputation' | 'capacity' | 'commercial' | 'membership';
+  type: 'transfer' | 'ticket' | 'wages' | 'prize' | 'reputation' | 'capacity' | 'commercial' | 'membership' | 'stadium';
+  projectId?: string;
   contractId?: string;
   amount: number;
   fixtureId?: string;
@@ -183,7 +185,105 @@ export function calendarCompetitionPrizes(c: CalendarCareer): void {
   }
 }
 
+export type StadiumExpansionSize = 'small' | 'medium' | 'large';
+
+export interface StadiumProject {
+  id: string;
+  clubId: string;
+  managerId: string;
+  seatsAdded: number;
+  startDate: string;
+  completionDate: string;
+  cost: number;
+  targetCapacity: number;
+  status: 'active' | 'completed';
+  completedDate?: string;
+}
+
+export interface StadiumExpansionOption {
+  size: StadiumExpansionSize;
+  seatsAdded: number;
+  days: number;
+  cost: number;
+  targetCapacity: number;
+  allowed: boolean;
+  reason?: string;
+}
+
+/** A capacity imported above the normal ceiling is preserved, never expanded. */
+export function stadiumCapacityLimit(c: CalendarCareer, clubId: string): number {
+  const source = c.origin.clubs.find(club => club.id === clubId);
+  if (!source || !c.management.economy.clubs[clubId]) throw new Error('Clube inexistente.');
+  if (source.capacity > 80000) return source.capacity;
+  const reputation = c.living?.clubs[clubId]?.reputation.value ?? c.management.economy.clubs[clubId].reputation * 10;
+  return reputation < 35 ? 32000 : reputation < 55 ? 50000 : reputation < 75 ? 68000 : 80000;
+}
+
+function stadiumMonthlyPayroll(c: CalendarCareer, clubId: string): number {
+  const players = c.market ? contractWages(c, clubId) : calendarCurrentClubs(c).find(club => club.id === clubId)!.players.reduce((sum, player) => calendarMoney(sum + playerSalary(calendarFinancialPlayers(c).get(player.id)!)), 0);
+  const staff = c.staff ? staffWages(c, clubId) : 0;
+  const managerId = c.professional?.clubManagers[clubId];
+  const managerWages = managerId ? c.professional!.profiles[managerId].salaryMonthly : 0;
+  return calendarMoney(players + staff + managerWages);
+}
+
+export function stadiumExpansionOptions(c: CalendarCareer, clubId: string): StadiumExpansionOption[] {
+  const limit = stadiumCapacityLimit(c, clubId), current = c.management.economy.clubs[clubId].stadiumCapacity;
+  const source = c.origin.clubs.find(club => club.id === clubId)!;
+  const active = c.stadiumProjects?.some(project => project.clubId === clubId && project.status === 'active');
+  const enabled = c.origin.rulesVersion === 'ux-stadium-setpieces-1';
+  const reserved = enabled && c.market ? marketReservedCash(c, clubId) : 0;
+  const payroll = enabled ? stadiumMonthlyPayroll(c, clubId) : 0;
+  const cash = calendarCash(c, clubId);
+  const seatPrice = calendarMoney(Math.round(350 + current / 80000 * 650));
+  return ([['small', 2500, 90], ['medium', 5000, 150], ['large', 10000, 240]] as const).map(([size, seats, days]) => {
+    const seatsAdded = Math.max(0, Math.min(seats, limit - current));
+    const targetCapacity = calendarMoney(current + seatsAdded);
+    const gross = calendarMoney(seatsAdded * seatPrice);
+    const cost = calendarMoney(size === 'large' ? Math.round(gross * .95) : gross);
+    const reason = !enabled ? 'Obras de estádio não estão ativas nesta carreira.'
+      : source.capacity > 80000 ? 'Capacidade de origem preservada; ampliação indisponível acima de 80.000 lugares.'
+      : active ? 'Já existe uma obra ativa neste clube.'
+      : seatsAdded < 1000 ? 'Teto de capacidade atingido; são necessários pelo menos 1.000 novos lugares.'
+      : calendarMoney(cash - reserved) < calendarMoney(cost + payroll) ? 'Caixa insuficiente para a obra, compromissos e uma folha mensal.'
+      : undefined;
+    return { size, seatsAdded, days, cost, targetCapacity, allowed: reason === undefined, ...(reason ? { reason } : {}) };
+  });
+}
+
+export function startStadiumExpansion(c: CalendarCareer, actor: CalendarActor, size: StadiumExpansionSize): CalendarCareer {
+  if (c.origin.rulesVersion !== 'ux-stadium-setpieces-1') throw new Error('Obras de estádio não estão ativas nesta carreira.');
+  if (!actor || !c.humanManagers.some(manager => manager.clubId !== null && manager.id === actor.managerId && manager.clubId === actor.clubId)) throw new Error('Treinador não autorizado.');
+  const option = stadiumExpansionOptions(c, actor.clubId).find(option => option.size === size);
+  if (!option) throw new Error('Porte de ampliação inválido.');
+  if (!option.allowed) throw new Error(option.reason);
+  const next = structuredClone(c);
+  const project: StadiumProject = {
+    id: `stadium:${c.transitions.length}:${actor.clubId}:${actor.managerId}`,
+    clubId: actor.clubId, managerId: actor.managerId, seatsAdded: option.seatsAdded,
+    startDate: c.currentDate, completionDate: addDays(c.currentDate, option.days),
+    cost: option.cost, targetCapacity: option.targetCapacity, status: 'active'
+  };
+  (next.stadiumProjects ??= []).push(project);
+  calendarEntry(next, { id: `stadium-start:${project.id}`, type: 'stadium', projectId: project.id, clubId: project.clubId, managerId: project.managerId, amount: -project.cost });
+  return appendCalendarTransition(next, { type: 'startStadiumExpansion', actor, size });
+}
+
+/** Mutating calendar subreducer: only contracted targets, no RNG or repricing. */
+export function completeStadiumProjects(c: CalendarCareer): void {
+  if (c.origin.rulesVersion !== 'ux-stadium-setpieces-1') return;
+  for (const project of c.stadiumProjects ?? []) {
+    if (project.status !== 'active' || project.completionDate > c.currentDate) continue;
+    const state = c.management.economy.clubs[project.clubId];
+    calendarEntry(c, { id: `stadium-complete:${project.id}`, type: 'capacity', projectId: project.id, clubId: project.clubId, managerId: project.managerId, amount: 0, previous: state.stadiumCapacity, next: project.targetCapacity });
+    state.stadiumCapacity = project.targetCapacity;
+    project.status = 'completed';
+    project.completedDate = project.completionDate;
+  }
+}
+
 export function setCalendarCapacityState(c: CalendarCareer, actor: CalendarActor, capacity: number): void {
+  if (c.origin.rulesVersion === 'ux-stadium-setpieces-1') throw new Error('Use uma obra de ampliação para alterar a capacidade.');
   if (!Number.isSafeInteger(capacity) || capacity < 0 || capacity > 300000)
     throw new Error('Capacidade inválida.');
   const state = c.management.economy.clubs[actor.clubId], previous = state.stadiumCapacity;

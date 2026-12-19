@@ -153,7 +153,7 @@ test('global A: catálogo primeiro, presets sem downloads, só Brasil e mundo fi
   await page.getByRole('button', { name: 'Iniciar carreira', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Avançar Calendário', exact: true })).toBeVisible();
   const career = await download(page);
-  expect(career.origin.rulesVersion).toBe('global-competitions-1');
+  expect(career.origin.rulesVersion).toBe('ux-stadium-setpieces-1');
   expect(career.origin.clubs).toHaveLength(8);
   expect(career.humanManagers[0].clubId).toBe(world.packs[2].clubs[1].id);
   expect(career.staff).toBeDefined();
@@ -195,7 +195,7 @@ test('global A: pacote único continua automático sem alterar o padrão staff',
   await page.getByRole('radio').first().check();
   await page.getByRole('button', { name: 'Iniciar carreira', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Comissão Técnica / Staff', exact: true })).toBeVisible();
-  expect((await download(page)).origin.rulesVersion).toBe('global-competitions-1');
+  expect((await download(page)).origin.rulesVersion).toBe('ux-stadium-setpieces-1');
 });
 
 test('global A: save staff autossuficiente importa antes de selecionar qualquer pacote', async ({ page }) => {

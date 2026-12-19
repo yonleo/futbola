@@ -41,7 +41,7 @@ export interface CalendarOrigin {
   seed: number;
   humanManagers: HumanManager[];
   options: Required<CalendarOptions>;
-  rulesVersion?: 'living-club-1' | 'market-contracts-1' | 'manager-career-1' | 'staff-injuries-1' | 'global-competitions-1';
+  rulesVersion?: 'living-club-1' | 'market-contracts-1' | 'manager-career-1' | 'staff-injuries-1' | 'global-competitions-1' | 'ux-stadium-setpieces-1';
 }
 
 export interface CalendarTransfer {
@@ -55,7 +55,7 @@ export interface CalendarTransfer {
   amount: number;
 }
 
-export type CalendarTransition = ({type:'staffHire'|'staffRenew';actor:CalendarActor;staffId:string;terms:import('./staff').StaffTerms} | {type:'staffDismiss';actor:CalendarActor;staffId:string} | {type:'sacrifice';actor:CalendarActor;playerId:string;fixtureId:string;enabled:boolean} | {type:'assistantSuggestion';actor:CalendarActor;suggestionId:string} | {type:'managerResign';managerId:string} | {type:'managerApply';managerId:string;vacancyId:string} | {type:'managerOffer';managerId:string;offerId:string;accept:boolean} | {type:'managerAck';managerId:string;noticeId:string} | {
+export type CalendarTransition = ({ type:'setPieceTakers'; actor:CalendarActor; takers:import('./detailedTypes').SetPieceTakers } | { type:'startStadiumExpansion'; actor:CalendarActor; size:import('./calendarEconomy').StadiumExpansionSize } |{type:'staffHire'|'staffRenew';actor:CalendarActor;staffId:string;terms:import('./staff').StaffTerms} | {type:'staffDismiss';actor:CalendarActor;staffId:string} | {type:'sacrifice';actor:CalendarActor;playerId:string;fixtureId:string;enabled:boolean} | {type:'assistantSuggestion';actor:CalendarActor;suggestionId:string} | {type:'managerResign';managerId:string} | {type:'managerApply';managerId:string;vacancyId:string} | {type:'managerOffer';managerId:string;offerId:string;accept:boolean} | {type:'managerAck';managerId:string;noticeId:string} | {
   type: 'marketOffer'; actor: CalendarActor; playerId: string; kind: import('./contracts').DealKind; terms: import('./contracts').MarketTerms;
 } | {
   type: 'marketRespond'; actor: CalendarActor; negotiationId: string; response: 'accept'|'reject'|'counter'; terms?: import('./contracts').MarketTerms;
@@ -134,6 +134,7 @@ export interface CalendarCareer {
   staff?: import('./staff').StaffState;
   medical?: import('./injuries').MedicalState;
   international?: import('./nationalTeams').NationalTeamsState;
+  stadiumProjects?: import('./calendarEconomy').StadiumProject[];
   global?: { model: 'global-competitions-1'; competitions: Competition[]; postponements: { id: string; fixtureId: string; from: string; to: string; reason: string; clubIds: string[] }[] };
   seasonYear: number;
   currentDate: string;

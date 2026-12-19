@@ -1,10 +1,18 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import type { DetailedMatch, LivePlayer, MatchCommand } from '../../domain/detailedTypes';
 import { FORMATIONS, MENTALITY_TRADEOFFS, STYLE_TRADEOFFS, tacticalSlots, validateGridTactics } from '../../domain/tactics';
 import { gridSlots } from '../../domain/formations';
 import { POSITIONS } from '../../domain/types';
 import RetroPanel from '../layout/RetroPanel';
 import TacticsControls from './TacticsControls';
+import { canLiveSubstitute, endLivePlayerDrag, liveDragMatches, readLivePlayerDrag, startLivePlayerDrag } from './MatchPitch';
+import { getPlayerAttributes, type AttributeName } from '../../domain/attributes';
+
+const TAKER_FIELDS = [
+  { key: 'penalty', label: 'Pênaltis', attribute: 'cobrancaDePenalti' },
+  { key: 'freeKick', label: 'Faltas', attribute: 'cobrancaDeFalta' },
+  { key: 'corner', label: 'Escanteios', attribute: 'cruzamento' },
+] as const satisfies readonly { key: 'penalty' | 'freeKick' | 'corner'; label: string; attribute: AttributeName }[];
 
 export interface LiveDecisionsProps {
   match: DetailedMatch;
@@ -39,6 +47,9 @@ export default function LiveDecisions({ match, managedClubId, onDecision, disabl
   // Invalidate both choices synchronously when a new match or substitution arrives.
   const scope = JSON.stringify([match.home.id, match.away.id, match.result.seed, managedClubId, team?.substitutions]);
   const [selection, setSelection] = useState({ scope, outgoingId: '', incomingId: '' });
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ playerId: string; valid: boolean } | null>(null);
+  const [dragFeedback, setDragFeedback] = useState('');
   const consumedRequest = useRef<string | null>(null);
   const pendingScope = useRef<string | null>(null);
   const locked = disabled || match.status === 'finished';
@@ -92,12 +103,12 @@ export default function LiveDecisions({ match, managedClubId, onDecision, disabl
     setSelection({ scope, outgoingId: playerId, incomingId: '' });
   }
 
-  function submitSubstitution(player: LivePlayer | undefined) {
-    if (locked || limitReached || !outgoing || !player || !compatible(player) || player.status !== 'bench' || pendingScope.current === scope) return;
+  function submitSubstitution(player: LivePlayer | undefined, source = outgoing) {
+    if (locked || !team || !canLiveSubstitute(match, team, source, player) || pendingScope.current === scope) return;
     pendingScope.current = scope;
     try {
       // The parent pauses the session when receiving this real domain command.
-      onDecision({ type: 'substitute', outgoingId: outgoing.player.id, incomingId: player.player.id });
+      onDecision({ type: 'substitute', outgoingId: source!.player.id, incomingId: player!.player.id });
       setSelection({ scope, outgoingId: '', incomingId: '' });
     } catch (error) {
       pendingScope.current = null;
@@ -108,6 +119,13 @@ export default function LiveDecisions({ match, managedClubId, onDecision, disabl
   function substitute(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     submitSubstitution(incoming);
+  }
+  function droppedOutgoing(event: DragEvent<HTMLElement>, reserve: LivePlayer, preview = false) {
+    if (locked || !team) return undefined;
+    const payload = readLivePlayerDrag(event, preview);
+    if (!liveDragMatches(payload, match, team)) return undefined;
+    const source = team.players[payload.playerId];
+    return canLiveSubstitute(match, team, source, reserve) ? source : undefined;
   }
 
   return <RetroPanel title="Decisões da sua equipe" className="live-decisions">
@@ -132,13 +150,29 @@ export default function LiveDecisions({ match, managedClubId, onDecision, disabl
       onChange={tactics => {
         if (!locked) onDecision({ type: 'tactics', tactics });
       }} />
+    {match.setPieceContext?.rules === 'ux-stadium-setpieces-1' && <details className="ux-live-takers">
+      <summary>Cobradores</summary>
+      <p className="screen-note">Preferência manual; fora de campo, o motor escolhe automaticamente. Notas de atributos geradas, não avaliações reais.</p>
+      {TAKER_FIELDS.map(({ key, label, attribute }) => <label key={key} htmlFor={`${id}-taker-${key}`}>{label}
+        <select aria-label={label} id={`${id}-taker-${key}`} value={team.setPieceTakers?.[key] ?? ''} disabled={locked} onChange={event => {
+          if (!locked && (!event.target.value || Object.hasOwn(team.players, event.target.value))) {
+            const currentTakers = Object.fromEntries(Object.entries(team.setPieceTakers ?? {}).filter(([, playerId]) => playerId === null || typeof playerId === 'string' && Object.hasOwn(team.players, playerId)));
+            onDecision({ type: 'tactics', tactics: team.tactics, setPieceTakers: { ...currentTakers, [key]: event.target.value || null } });
+          }
+        }}>
+          <option value="">Automático</option>
+          {Object.values(team.players).map(player => <option key={player.player.id} value={player.player.id}>{player.player.name} · {label === 'Escanteios' ? 'Cruzamento' : label === 'Pênaltis' ? 'Cobrança de pênalti' : 'Cobrança de falta'} {getPlayerAttributes(player.player)[attribute]} · {player.status === 'playing' ? 'em campo' : player.status === 'bench' ? 'banco' : 'fora da partida'}</option>)}
+        </select>
+      </label>)}
+    </details>}
     <div className="coach-rosters-tactics-help">
       <p><strong>Mentalidade:</strong> {mentalityHints[team.tactics.mentality]}</p>
       <p><strong>Estilo:</strong> {styleHints[team.tactics.style]}</p>
     </div>
     <p id={`${id}-substitution-count`} role="status">Substituições: {team.substitutions}/5 · Restantes: {Math.max(0, 5 - team.substitutions)}.{limitReached ? ' Limite de cinco substituições atingido.' : ''}</p>
     <div className="coach-rosters" aria-describedby={`${id}-roster-help ${id}-substitution-count`}>
-      <p id={`${id}-roster-help`} className="coach-rosters-help">Selecione quem sai; depois clique em um reserva disponível para fazer a troca. Goleiro troca apenas com goleiro. Quem saiu não retorna.</p>
+      <p id={`${id}-roster-help`} className="coach-rosters-help">Selecione quem sai; depois clique em um reserva disponível para fazer a troca. Ou arraste banco → campo / campo → reserva. Goleiro troca apenas com goleiro. Quem saiu não retorna.</p>
+      <p className="ux-drag-feedback" role="status" aria-live="polite">{dragFeedback}</p>
       <section className="coach-rosters-playing" aria-labelledby={`${id}-playing-title`}>
         <h3 id={`${id}-playing-title`}>Em campo ({playing.length})</h3>
         <ul className="coach-rosters-list">{playing.map(player => <li key={player.player.id}>
@@ -156,8 +190,31 @@ export default function LiveDecisions({ match, managedClubId, onDecision, disabl
         <h3 id={`${id}-bench-title`}>Banco ({reserves.length})</h3>
         <ul className="coach-rosters-list">{reserves.map(player => {
           const valid = compatible(player);
-          const reason = !outgoing ? 'Escolha primeiro quem sai.' : !valid ? 'Troca incompatível com a função de goleiro.' : `Entra no lugar de ${outgoing.player.name}.`;
-          return <li key={player.player.id}>
+          const healthy = !match.medicalContext || player.energy > 0 && !player.medical?.injury;
+          const canDrag = !locked && !limitReached && healthy;
+          const reason = !healthy ? 'Reserva indisponível por condição médica ou energia.' : !outgoing ? 'Escolha primeiro quem sai, ou arraste este reserva para o campo.' : !valid ? 'Troca incompatível com a função de goleiro.' : `Entra no lugar de ${outgoing.player.name}.`;
+          const targetClass = dropTarget?.playerId === player.player.id ? dropTarget.valid ? ' ux-drop-target' : ' ux-drop-invalid' : '';
+          return <li key={player.player.id} className={`ux-live-reserve${dragging === player.player.id ? ' ux-drag-source' : ''}${targetClass}`}
+            data-player-id={player.player.id} data-live-player-id={player.player.id} draggable={canDrag} title={reason}
+            onDragStart={event => {
+              if (!canDrag) { event.preventDefault(); return; }
+              // Preserve feedback height while the browser owns native drag geometry.
+              startLivePlayerDrag(event, match, team, player); setDragging(player.player.id);
+            }}
+            onDragEnd={() => { endLivePlayerDrag(); setDragging(null); setDropTarget(null); }}
+            onDragOver={event => {
+              event.preventDefault();
+              const validDrop = !!droppedOutgoing(event, player, true);
+              event.dataTransfer.dropEffect = validDrop ? 'move' : 'none';
+              setDropTarget(previous => previous?.playerId === player.player.id && previous.valid === validDrop ? previous : { playerId: player.player.id, valid: validDrop });
+            }} onDragLeave={() => setDropTarget(null)} onDrop={event => {
+              event.preventDefault(); event.stopPropagation();
+              const source = droppedOutgoing(event, player);
+              endLivePlayerDrag(); setDropTarget(null); setDragging(null);
+              if (!source) { setDragFeedback('Troca inválida. Revise equipe, função, energia e limite de substituições.'); return; }
+              submitSubstitution(player, source);
+              setDragFeedback('Substituição enviada; rodada pausada para revisão.');
+            }}>
             <button type="button" className={`roster-choice roster-choice-bench${!valid ? ' roster-choice-unavailable' : ''}`}
               disabled={locked || limitReached || !outgoing || !valid} title={reason}
               aria-label={`Colocar em campo: ${playerOption(player)}. ${reason}`} onClick={() => submitSubstitution(player)}>
@@ -166,6 +223,7 @@ export default function LiveDecisions({ match, managedClubId, onDecision, disabl
               <span className="roster-choice-energy">Energia {Math.round(player.energy)}%</span>
               <RatingBadge player={player} />
             </button>
+            {dropTarget?.playerId === player.player.id && dropTarget.valid && <span className="ux-drop-badge ux-live-drop-badge" aria-hidden="true">Substituir</span>}
           </li>;
         })}</ul>
         {!reserves.length && <p>Nenhum reserva disponível.</p>}

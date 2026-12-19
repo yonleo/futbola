@@ -1,13 +1,55 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import type { DetailedMatch, LivePlayer, LiveTeam, Side } from '../../domain/detailedTypes';
+import { useEffect, useId, useRef, useState, type DragEvent } from 'react';
+import type { DetailedMatch, LivePlayer, LiveTeam, MatchCommand, Side } from '../../domain/detailedTypes';
 import { FORMATIONS, tacticalSlots, validateGridTactics } from '../../domain/tactics';
-import { gridSlots } from '../../domain/formations';
+import { GRID_ANCHORS, gridSlots, moveAnchor, validateAnchors } from '../../domain/formations';
 import { POSITIONS } from '../../domain/types';
 
 export interface MatchPitchProps {
   match: DetailedMatch;
   managedClubId: string;
   onChooseSubstitute: (id: string) => void;
+  onDecision?: (command: MatchCommand) => void;
+  disabled?: boolean;
+}
+
+const LIVE_PLAYER_MIME = 'application/x-futbola-player';
+interface LivePlayerDrag { playerId: string; clubId: string; scope: 'live'; matchSeed: number }
+// Native dragover hides DataTransfer contents. This hint only previews targets;
+// drop always re-reads the payload and validates the current match snapshot.
+let liveDragHint: LivePlayerDrag | null = null;
+export function startLivePlayerDrag(event: DragEvent<HTMLElement>, match: DetailedMatch, team: LiveTeam, player: LivePlayer) {
+  const payload: LivePlayerDrag = { playerId: player.player.id, clubId: team.id, scope: 'live', matchSeed: match.result.seed };
+  const json = JSON.stringify(payload);
+  event.dataTransfer.setData(LIVE_PLAYER_MIME, json);
+  event.dataTransfer.setData('text/plain', json);
+  event.dataTransfer.effectAllowed = 'move';
+  liveDragHint = payload;
+}
+export function endLivePlayerDrag() { liveDragHint = null; }
+export function readLivePlayerDrag(event: DragEvent<HTMLElement>, preview = false): LivePlayerDrag | null {
+  try {
+    const json = event.dataTransfer.getData(LIVE_PLAYER_MIME) || event.dataTransfer.getData('text/plain');
+    if (!json) return preview ? liveDragHint : null;
+    const value: unknown = JSON.parse(json);
+    if (!value || typeof value !== 'object') return null;
+    const p = value as Partial<LivePlayerDrag>;
+    return typeof p.playerId === 'string' && typeof p.clubId === 'string' && p.scope === 'live'
+      && typeof p.matchSeed === 'number' && Number.isFinite(p.matchSeed) ? p as LivePlayerDrag : null;
+  } catch { return null; }
+}
+export function liveDragMatches(payload: LivePlayerDrag | null, match: DetailedMatch, team: LiveTeam): payload is LivePlayerDrag {
+  return !!payload && payload.clubId === team.id && payload.matchSeed === match.result.seed && payload.scope === 'live';
+}
+export function canLiveSubstitute(match: DetailedMatch, team: LiveTeam, outgoing: LivePlayer | undefined, incoming: LivePlayer | undefined): boolean {
+  if (match.status === 'finished' || team.substitutions >= 5 || !outgoing || !incoming || incoming.status !== 'bench'
+    || team.players[outgoing.player.id] !== outgoing || team.players[incoming.player.id] !== incoming || team.lineup.includes(incoming.player.id)) return false;
+  const medicalSlot = match.medicalContext && outgoing.status === 'substituted' && outgoing.medical?.substitutionPending ? outgoing.medical.injuredSlot : undefined;
+  const slot = medicalSlot ?? outgoing.slot;
+  if (slot === null || slot === undefined || !Number.isInteger(slot) || slot < 0 || slot >= team.lineup.length) return false;
+  if (medicalSlot !== undefined ? team.lineup[slot] !== null : outgoing.status !== 'playing' || team.lineup[slot] !== outgoing.player.id) return false;
+  if (match.medicalContext && (incoming.energy <= 0 || incoming.medical?.injury)) return false;
+  const slots = match.tacticalRules === 'manager-career-1' ? tacticalSlots(validateGridTactics(team.tactics)) : FORMATIONS[team.tactics.formation];
+  return !!slots[slot] && (slots[slot].position === 'GK') === (incoming.player.position === 'GK');
 }
 
 const ratingFormat = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -57,7 +99,7 @@ function PlayerMarks({ player, team, match }: { player: LivePlayer; team: LiveTe
   </span>;
 }
 
-export default function MatchPitch({ match, managedClubId, onChooseSubstitute }: MatchPitchProps) {
+export default function MatchPitch({ match, managedClubId, onChooseSubstitute, onDecision, disabled = false }: MatchPitchProps) {
   const id = useId();
   const gridEnabled = match.tacticalRules === 'manager-career-1';
   const formationLabel = (team: LiveTeam) => gridEnabled ? team.tactics.gridFormation ?? team.tactics.formation : team.tactics.formation;
@@ -68,6 +110,63 @@ export default function MatchPitch({ match, managedClubId, onChooseSubstitute }:
   const selectedTeam = selection?.matchKey === matchKey ? match[selection.side] : undefined;
   const selected = selection && selectedTeam?.players[selection.playerId];
   const selectionKey = selected && selection ? `${matchKey}:${selection.side}:${selected.player.id}` : null;
+  const locked = disabled || !onDecision || match.status === 'finished';
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ key: string; valid: boolean } | null>(null);
+  const [feedback, setFeedback] = useState('');
+  const pendingCommand = useRef<DetailedMatch | null>(null);
+
+  function dropCommand(event: DragEvent<HTMLElement>, side: Side, targetPlayer?: LivePlayer, anchorId?: string, preview = false): MatchCommand | null {
+    const team = match[side];
+    const payload = readLivePlayerDrag(event, preview);
+    if (locked || team.id !== managedClubId || !liveDragMatches(payload, match, team)) return null;
+    const source = team.players[payload.playerId];
+    if (!source) return null;
+    if (source.status === 'bench') {
+      const outgoing = targetPlayer ?? Object.values(team.players).find(p => p.status === 'substituted' && p.medical?.substitutionPending
+        && p.medical.injuredSlot !== undefined && gridSlots(team.tactics.gridFormation ?? team.tactics.formation, team.tactics.anchors)[p.medical.injuredSlot]?.anchorId === anchorId);
+      return canLiveSubstitute(match, team, outgoing, source) ? { type: 'substitute', outgoingId: outgoing!.player.id, incomingId: source.player.id } : null;
+    }
+    if (!gridEnabled || source.status !== 'playing' || source.slot === null || team.lineup[source.slot] !== source.player.id
+      || match.medicalContext && (source.energy <= 0 || source.medical?.injury)) return null;
+    const anchors = gridSlots(team.tactics.gridFormation ?? team.tactics.formation, team.tactics.anchors);
+    const targetSlot = targetPlayer?.slot ?? anchors.findIndex(anchor => anchor.anchorId === anchorId);
+    const destination = anchorId ?? (targetSlot !== null && targetSlot >= 0 ? anchors[targetSlot]?.anchorId : undefined);
+    if (!destination || destination === anchors[source.slot]?.anchorId) return null;
+    const destinationAnchor = GRID_ANCHORS.find(anchor => anchor.anchorId === destination);
+    if (!destinationAnchor || (destinationAnchor.position === 'GK') !== (source.player.position === 'GK')) return null;
+    try {
+      if (targetSlot !== null && targetSlot >= 0) {
+        // A dismissed/medically removed slot is not a free tactical anchor.
+        const occupant = Object.values(team.players).find(p => p.status === 'playing' && p.slot === targetSlot);
+        if (!occupant || occupant.player.id === source.player.id || match.medicalContext && (occupant.energy <= 0 || occupant.medical?.injury)) return null;
+        const next = anchors.map(anchor => anchor.anchorId);
+        [next[source.slot], next[targetSlot]] = [next[targetSlot], next[source.slot]];
+        const tactics = validateGridTactics({ ...team.tactics, anchors: validateAnchors(next) });
+        const slots = tacticalSlots(tactics);
+        if (team.lineup.some((id, i) => id && (team.players[id].player.position === 'GK') !== (slots[i].position === 'GK'))) return null;
+        return { type: 'tactics', tactics };
+      }
+      moveAnchor(team.tactics.gridFormation ?? team.tactics.formation, team.tactics.anchors, source.slot, destination);
+      return { type: 'tactics', tactics: team.tactics, moveSlot: { slot: source.slot, anchorId: destination } };
+    } catch { return null; }
+  }
+  function dragOver(event: DragEvent<HTMLElement>, key: string, side: Side, player?: LivePlayer, anchorId?: string) {
+    event.preventDefault();
+    const valid = !!dropCommand(event, side, player, anchorId, true);
+    event.dataTransfer.dropEffect = valid ? 'move' : 'none';
+    setDropTarget(previous => previous?.key === key && previous.valid === valid ? previous : { key, valid });
+  }
+  function drop(event: DragEvent<HTMLElement>, side: Side, player?: LivePlayer, anchorId?: string) {
+    event.preventDefault(); event.stopPropagation();
+    const command = dropCommand(event, side, player, anchorId);
+    setDropTarget(null); setDragging(null); endLivePlayerDrag();
+    if (!command || pendingCommand.current === match) { setFeedback('Destino inválido. Revise equipe, função, energia e limite de substituições.'); return; }
+    pendingCommand.current = match;
+    onDecision?.(command);
+    setFeedback(command.type === 'substitute' ? 'Substituição enviada; rodada pausada para revisão.' : 'Movimento tático enviado; rodada pausada para revisão.');
+  }
+  function targetClass(key: string) { return dropTarget?.key === key ? dropTarget.valid ? ' ux-drop-target' : ' ux-drop-invalid' : ''; }
 
   // Focus follows an explicit selection, never the minute-by-minute snapshot.
   useEffect(() => {
@@ -91,7 +190,8 @@ export default function MatchPitch({ match, managedClubId, onChooseSubstitute }:
         {sideLabel[side]}{match[side].id === managedClubId ? ' · sua equipe' : ''} · {formationLabel(match[side])}
       </span>)}
     </div>
-    <p id={`${id}-help`} className="match-pitch-help">{gridEnabled ? 'Posições da grade tática; mova sua equipe nos comandos do técnico.' : 'Posições fixas por formação.'} Número indica a vaga, não a camisa. Selecione um jogador para ver suas ações.</p>
+    <p id={`${id}-help`} className="match-pitch-help">{gridEnabled ? 'Arraste sua equipe para uma âncora livre ou troque posições entre atletas de linha.' : 'Posições fixas por formação.'} Arraste um reserva sobre quem sai, ou um atleta do campo sobre o reserva. Número indica a vaga, não a camisa. Clique para ver ações; as listas e comandos continuam disponíveis por teclado.</p>
+    <p className="ux-drag-feedback" role="status" aria-live="polite">{feedback}</p>
     <div className="match-pitch-field" role="group" aria-label="As duas equipes em campo" aria-describedby={`${id}-help`} style={{ position: 'relative' }}>
       <div className="match-pitch-markings" aria-hidden="true">
         <span className="match-pitch-halfway" /><span className="match-pitch-centre-circle" />
@@ -101,11 +201,33 @@ export default function MatchPitch({ match, managedClubId, onChooseSubstitute }:
         const team = match[side];
         const slots = gridEnabled ? tacticalSlots(validateGridTactics(team.tactics)) : FORMATIONS[team.tactics.formation];
         const grid = gridEnabled ? gridSlots(team.tactics.gridFormation ?? team.tactics.formation, team.tactics.anchors) : null;
-        return Object.values(team.players).filter(player => player.status === 'playing' && player.slot !== null).map(player => {
+        const own = team.id === managedClubId;
+        return <div key={side} className={`ux-live-side${!own ? ' ux-drag-blocked' : ''}`} data-club-id={team.id}>
+          {gridEnabled && own && !locked && GRID_ANCHORS.filter(anchor => !grid!.some(slot => slot.anchorId === anchor.anchorId)
+            || Object.values(team.players).some(p => p.status === 'substituted' && p.medical?.substitutionPending && grid![p.medical.injuredSlot ?? -1]?.anchorId === anchor.anchorId)).map(anchor => {
+            const key = `${side}-anchor-${anchor.anchorId}`;
+            return <span key={key} className={`ux-live-anchor${targetClass(key)}`} data-anchor-id={anchor.anchorId}
+              aria-label={`Âncora ${anchor.label}`} title={anchor.label} style={{ position: 'absolute', left: `${side === 'home' ? anchor.x : 100 - anchor.x}%`, top: `${side === 'home' ? 4 + anchor.y * .43 : 96 - anchor.y * .43}%`, transform: 'translate(-50%, -50%)' }}
+              onDragOver={event => dragOver(event, key, side, undefined, anchor.anchorId)}
+              onDragLeave={() => setDropTarget(null)} onDrop={event => drop(event, side, undefined, anchor.anchorId)}>{anchor.roleAlias}</span>;
+          })}
+          {Object.values(team.players).filter(player => player.status === 'playing' && player.slot !== null).map(player => {
           const slot = slots[player.slot!];
           if (!slot) return null;
           const active = selectedTeam?.id === team.id && selected?.player.id === player.player.id;
-          return <div key={`${side}-${player.player.id}`} className={`pitch-token pitch-token-${side}${active ? ' pitch-token-selected' : ''}`} style={{
+          const key = `${side}-${player.player.id}`;
+          const canDrag = own && !locked && (!match.medicalContext || player.energy > 0 && !player.medical?.injury);
+          return <div key={key} className={`pitch-token pitch-token-${side}${active ? ' pitch-token-selected' : ''}${dragging === player.player.id ? ' ux-drag-source' : ''}${!own ? ' ux-drag-blocked' : ''}${targetClass(key)}`}
+            data-player-id={player.player.id} data-live-player-id={player.player.id} data-anchor-id={grid?.[player.slot!].anchorId}
+            draggable={canDrag} title={!own ? 'Equipe adversária: somente consulta.' : undefined}
+            onDragStart={event => {
+              if (!canDrag) { event.preventDefault(); return; }
+              // Keep existing feedback in flow: clearing it here moves the pitch
+              // under the native pointer and invalidates the intended drop target.
+              startLivePlayerDrag(event, match, team, player); setDragging(player.player.id);
+            }}
+            onDragEnd={() => { endLivePlayerDrag(); setDragging(null); setDropTarget(null); }}
+            onDragOver={event => dragOver(event, key, side, player)} onDragLeave={() => setDropTarget(null)} onDrop={event => drop(event, side, player)} style={{
             position: 'absolute', left: `${side === 'home' ? slot.x : 100 - slot.x}%`,
             top: `${side === 'home' ? 4 + slot.y * 0.43 : 96 - slot.y * 0.43}%`, transform: 'translate(-50%, -50%)',
           }}>
@@ -118,8 +240,9 @@ export default function MatchPitch({ match, managedClubId, onChooseSubstitute }:
             </button>
             <progress className="pitch-token-energy" max={100} value={player.energy} aria-label={`Energia de ${player.player.name}`} aria-valuetext={`${Math.round(player.energy)}%`}>{Math.round(player.energy)}%</progress>
             <PlayerMarks player={player} team={team} match={match} />
+            {dropTarget?.key === key && dropTarget.valid && dragging === null && <span className="ux-drop-badge ux-live-drop-badge" aria-hidden="true">Substituir</span>}
           </div>;
-        });
+        })}</div>;
       })}
     </div>
     {selected && selectedTeam && <section id={`${id}-player-card`} className="quick-player-card" aria-labelledby={`${id}-player-name`} onKeyDown={event => {

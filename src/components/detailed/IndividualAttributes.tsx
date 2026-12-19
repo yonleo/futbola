@@ -9,8 +9,8 @@ export default function IndividualAttributes({ player, detailed }: { player: Pla
   const attributes = getPlayerAttributes(player);
   const format = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 3 });
   const signed = (value: number) => value > 0 ? `+${format.format(value)}` : format.format(value);
-  return <section aria-label={`Atributos de ${player.name}`}>
-    <p>Overall derivado: <strong>{playerOverall(player)}</strong> · Variação da última rodada: {signed(state.overallDelta)}</p>
+  return <section className="ux-individual-attributes" aria-label={`Atributos de ${player.name}`}>
+    <p className="ux-attribute-summary">Overall derivado: <strong>{playerOverall(player)}</strong> · Última rodada {signed(state.overallDelta)}</p>
     <dl>{(['GOL', 'ZAG', 'LAT', 'VOL', 'MEI', 'PON', 'ATA'] as const).map(position => <div key={position}><dt>{position}</dt><dd>{calculatePositionalOverall(attributes, position)}</dd></div>)}</dl>
     <RetroTable caption={`18 atributos individuais de ${player.name} e variação da última rodada`} rows={[...ATTRIBUTE_NAMES]} rowKey={name => name} columns={[
       { key: 'attribute', label: 'Atributo', value: name => ATTRIBUTE_LABELS[name] },

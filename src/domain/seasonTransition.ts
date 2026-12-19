@@ -16,6 +16,7 @@ import { autoLineupForFormation } from './formations';
 import { staffSeason } from './staff';
 import { staffYouthAdjustment } from './assistantAdvice';
 import { advanceMedicalRecord } from './injuries';
+import { completeStadiumProjects } from './calendarEconomy';
 
 export type { SeasonHistoryEntry, AnnualPlayerRecord, SeasonState } from './seasonTypes';
 export const seasonHistory = (c: CalendarCareer): SeasonHistoryEntry[] => c.seasonState?.history ?? [];
@@ -188,6 +189,7 @@ export function advanceToNextSeason(c: CalendarCareer): CalendarCareer {
   next.seasonYear = year;
   next.seasonStartDate = next.currentDate = options.seasonStartDate;
   next.seasonEndDate = options.seasonEndDate;
+  completeStadiumProjects(next);
   if(next.medical)for(const [id,r] of Object.entries(next.medical.players)){next.medical.players[id]=advanceMedicalRecord(r,next.currentDate);delete next.medical.players[id].sacrifice;}
   if (next.market) {
     processContractDates(next);

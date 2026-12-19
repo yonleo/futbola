@@ -38,7 +38,7 @@ test('gestão: observação pré-jogo e gestão inacessível na pausa, contrata�
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Simular Restante', exact: true }).click();
   await returnFromSummary(page);
-  await expect(page.locator('.brand')).toContainText('Rodada 2');
+  await expect(page.locator('.topbar .ux-date > span')).toContainText('Rodada 2');
   await page.getByRole('button', { name: 'Mercado', exact: true }).click();
   await page.getByLabel('Pesquisar jogador', { exact: true }).fill(target.player.name);
   await page.locator('.market-player-name').filter({ hasText: target.player.name }).first().click();

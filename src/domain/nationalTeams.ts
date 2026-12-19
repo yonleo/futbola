@@ -104,7 +104,7 @@ function pools<T>(list: T[]): T[][] {
 }
 /** Explicit activation only; older careers are never migrated by daily advancement. */
 export function initializeNationalTeams(c: CalendarCareer): void {
-  if (c.international || c.origin.rulesVersion !== 'global-competitions-1') return;
+  if (c.international || (c.origin.rulesVersion !== 'global-competitions-1' && c.origin.rulesVersion !== 'ux-stadium-setpieces-1')) return;
   c.international = { model: 'global-competitions-1', year: c.seasonYear, teams: deriveTeams(c), callUps: [], competitions: [], fixtures: [],
     states: [], results: {}, stats: {}, history: [], processedDates: [], finalsPlanned: false, cancellations: [], discipline: {} };
   const year = c.seasonYear, s = c.international, byRegion = new Map<string, NationalTeam[]>();

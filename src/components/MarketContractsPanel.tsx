@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { CalendarActor, CalendarCareer } from '../domain/calendarTypes';
 import {
   contractWageLimit, contractWages, marketPlayer, marketReservedCash, marketState, marketValue, precontractEligible,
@@ -115,7 +115,7 @@ function PendingNegotiation({ career, actor, negotiation: n, locked, onRespond }
 }
 
 export default function MarketContractsPanel(props: MarketContractsPanelProps) {
-  if ((props.career.origin.rulesVersion !== 'market-contracts-1' && props.career.origin.rulesVersion !== 'manager-career-1' && props.career.origin.rulesVersion !== 'staff-injuries-1' && props.career.origin.rulesVersion !== 'global-competitions-1') || !props.career.market) {
+  if ((props.career.origin.rulesVersion !== 'market-contracts-1' && props.career.origin.rulesVersion !== 'manager-career-1' && props.career.origin.rulesVersion !== 'staff-injuries-1' && props.career.origin.rulesVersion !== 'global-competitions-1' && props.career.origin.rulesVersion !== 'ux-stadium-setpieces-1') || !props.career.market) {
     return <RetroPanel title="Mercado contratual"><p>Mercado contratual indisponível nesta carreira.</p></RetroPanel>;
   }
   if (!props.career.humanManagers.some(manager => manager.id === props.actor.managerId && manager.clubId === props.actor.clubId)) {
@@ -129,6 +129,8 @@ function MarketContractsContent({ career, actor, locked, onOffer, onRespond, onO
   const [tab, setTab] = useState<MarketTab>('Mercado');
   const [search, setSearch] = useState('');
   const [position, setPosition] = useState<Position | ''>('');
+  const [sort, setSort] = useState('name-asc');
+  const [pagination, setPagination] = useState({ key: '', page: 0 });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [optionError, setOptionError] = useState('');
   const [optionNotice, setOptionNotice] = useState('');
@@ -142,13 +144,25 @@ function MarketContractsContent({ career, actor, locked, onOffer, onRespond, onO
   const history = negotiations.filter(n => !pending.includes(n));
   const reservedCash = marketReservedCash(career, actor.clubId);
   const clubName = (clubId: string | null) => clubId === null ? 'Sem clube' : career.origin.clubs.find(club => club.id === clubId)?.name ?? clubId;
-  const visiblePlayers = Object.keys(state.registry).filter(playerId => {
-    const contract = state.contracts[playerId];
-    return contract && !state.retiredIds.includes(playerId) && contract.ownerClubId !== actor.clubId && contract.loanClubId !== actor.clubId
-      && (tab === 'Agentes Livres' ? contract.ownerClubId === null : tab === 'Empréstimos' ? state.listings[playerId] === 'loan' && !contract.loanClubId : true);
-  }).map(playerId => marketPlayer(career, playerId)).filter(player =>
-    (!position || player.position === position) && (!search.trim() || normalize(player.name).includes(normalize(search.trim()))),
-  ).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  const query = normalize(search.trim());
+  const retiredIds = new Set(state.retiredIds);
+  // Filter and sort the registry first; only the current page needs evolved player objects.
+  const filteredIds = Object.keys(state.registry).filter(playerId => {
+    const contract = state.contracts[playerId], player = state.registry[playerId];
+    return contract && !retiredIds.has(playerId) && contract.ownerClubId !== actor.clubId && contract.loanClubId !== actor.clubId
+      && (tab === 'Agentes Livres' ? contract.ownerClubId === null : tab === 'Empréstimos' ? state.listings[playerId] === 'loan' && !contract.loanClubId : true)
+      && (!position || player.position === position) && (!query || normalize(player.name).includes(query));
+  }).sort((a, b) => {
+    const order = sort.startsWith('age') ? state.registry[a].age - state.registry[b].age
+      : sort.startsWith('salary') ? state.contracts[a].salaryMonthly - state.contracts[b].salaryMonthly
+      : state.registry[a].name.localeCompare(state.registry[b].name, 'pt-BR');
+    return (sort.endsWith('desc') ? -order : order) || a.localeCompare(b);
+  });
+  const pageKey = JSON.stringify([tab, search, position, sort]);
+  const page = Math.min(pagination.key === pageKey ? pagination.page : 0, Math.max(0, Math.ceil(filteredIds.length / 50) - 1));
+  useEffect(() => { setPagination({ key: pageKey, page: 0 }); }, [pageKey]);
+  const pageStart = page * 50;
+  const visiblePlayers = filteredIds.slice(pageStart, pageStart + 50).map(playerId => marketPlayer(career, playerId));
   const selected = selectedId && !state.retiredIds.includes(selectedId) && state.contracts[selectedId]
     && state.contracts[selectedId].ownerClubId !== actor.clubId && state.contracts[selectedId].loanClubId !== actor.clubId
     ? marketPlayer(career, selectedId) : null;
@@ -176,7 +190,7 @@ function MarketContractsContent({ career, actor, locked, onOffer, onRespond, onO
     <p className="table-help">Acordos pendentes também comprometem a folha futura; o domínio valida caixa e folha ao negociar e efetivar chegadas.</p>
     {locked && <p role="status">Aguarde o fim da sessão ou pause o avanço do calendário para negociar.</p>}
     <nav className="sub-nav" aria-label="Áreas do mercado contratual">
-      {tabs.map(value => <button type="button" key={value} aria-pressed={tab === value} onClick={() => { setTab(value); setSelectedId(null); }}>
+      {tabs.map(value => <button type="button" key={value} aria-pressed={tab === value} onClick={() => { setTab(value); setSelectedId(null); setPagination({ key: '', page: 0 }); }}>
         {value}{value === 'Negociações Pendentes' ? ` (${pending.length})` : ''}
       </button>)}
     </nav>
@@ -199,8 +213,21 @@ function MarketContractsContent({ career, actor, locked, onOffer, onRespond, onO
             {(Object.keys(POSITIONS) as Position[]).map(value => <option value={value} key={value}>{POSITIONS[value]}</option>)}
           </select>
         </div>
+        <div className="market-field"><label htmlFor={`${id}-sort`}>Ordenar mercado contratual</label>
+          <select id={`${id}-sort`} value={sort} onChange={event => setSort(event.target.value)}>
+            <option value="name-asc">Nome: A–Z</option><option value="name-desc">Nome: Z–A</option>
+            <option value="age-asc">Idade: menor primeiro</option><option value="age-desc">Idade: maior primeiro</option>
+            <option value="salary-asc">Salário: menor primeiro</option><option value="salary-desc">Salário: maior primeiro</option>
+          </select>
+        </div>
       </div>
-      <p className="table-help">{visiblePlayers.length} jogador(es) encontrado(s). Atletas próprios não aparecem nesta lista.</p>
+      <p className="table-help">{filteredIds.length} jogador(es) encontrado(s). Atletas próprios não aparecem nesta lista.</p>
+      <nav className="ux-market-pagination" aria-label="Páginas do mercado contratual">
+        <p role="status">Exibindo {filteredIds.length ? pageStart + 1 : 0}–{Math.min(pageStart + 50, filteredIds.length)} de {filteredIds.length}</p>
+        <button type="button" disabled={page === 0} onClick={() => setPagination({ key: pageKey, page: page - 1 })}>Anterior</button>
+        <span>Página {page + 1} de {Math.max(1, Math.ceil(filteredIds.length / 50))}</span>
+        <button type="button" disabled={pageStart + 50 >= filteredIds.length} onClick={() => setPagination({ key: pageKey, page: page + 1 })}>Próxima</button>
+      </nav>
       <div className={`market-workspace${selected ? ' market-has-sheet' : ''}`}>
         <div className="market-results">
           <div className="table-scroll" role="region" tabIndex={0} aria-label={`Jogadores — ${tab}`}>

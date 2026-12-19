@@ -185,7 +185,7 @@ function acquisition(
 
 /** Deterministic daily hook. Mutates only the supplied career clone through the shared proposal API. */
 export function planAIMarket(c: CalendarCareer, options?: { longTermUnavailableIds?: readonly string[] }): void {
-  if ((c.origin.rulesVersion !== 'market-contracts-1' && c.origin.rulesVersion !== 'manager-career-1' && c.origin.rulesVersion !== 'staff-injuries-1' && c.origin.rulesVersion !== 'global-competitions-1') || !c.market) return;
+  if ((c.origin.rulesVersion !== 'market-contracts-1' && c.origin.rulesVersion !== 'manager-career-1' && c.origin.rulesVersion !== 'staff-injuries-1' && c.origin.rulesVersion !== 'global-competitions-1' && c.origin.rulesVersion !== 'ux-stadium-setpieces-1') || !c.market) return;
   const s = marketState(c), human = new Set(c.humanManagers.map(m => m.clubId));
   const civilDay = Math.floor(Date.parse(`${c.currentDate}T00:00:00Z`) / 86_400_000);
   const clubs = c.origin.clubs.filter(club => !human.has(club.id)

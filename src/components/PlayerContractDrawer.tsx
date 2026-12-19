@@ -125,7 +125,7 @@ export default function PlayerContractDrawer({ career, playerId, actor, locked, 
   const id = useId();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  if ((career.origin.rulesVersion !== 'market-contracts-1' && career.origin.rulesVersion !== 'manager-career-1' && career.origin.rulesVersion !== 'staff-injuries-1' && career.origin.rulesVersion !== 'global-competitions-1') || !career.market) return null;
+  if ((career.origin.rulesVersion !== 'market-contracts-1' && career.origin.rulesVersion !== 'manager-career-1' && career.origin.rulesVersion !== 'staff-injuries-1' && career.origin.rulesVersion !== 'global-competitions-1' && career.origin.rulesVersion !== 'ux-stadium-setpieces-1') || !career.market) return null;
   const state = marketState(career);
   const contract = state.contracts[playerId];
   if (!contract || state.retiredIds.includes(playerId)) return <p className="muted">Contrato indisponível.</p>;

@@ -79,7 +79,7 @@ test('central ao vivo: campo abre ações e prepara substituição em dois cliqu
   await page.getByRole('button',{name:'Substituir este jogador',exact:true}).click();
   await expect(page.locator('.live-decisions').getByLabel('Sai',{exact:true})).not.toHaveValue('');
   await page.locator('.coach-rosters-bench button:enabled').first().click();
-  await expect(page.locator('.live-decisions [role=status]')).toContainText('1/5');
+  await expect(page.locator('.live-decisions [id$="-substitution-count"]')).toContainText('1/5');
   await expect(page.locator('.live-decisions').getByLabel('Sai',{exact:true})).toHaveValue('');
   await expect(page.getByRole('button',{name:'Continuar',exact:true})).toBeVisible();
   await expect(page.locator('.coach-rosters-removed')).toContainText('não pode retornar');

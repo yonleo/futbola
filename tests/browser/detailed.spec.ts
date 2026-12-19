@@ -48,7 +48,7 @@ test('detailed: migração explícita, decisões, cinco trocas, pausa fullscreen
     const reserve = await incoming.locator('option').evaluateAll(options => (options as HTMLOptionElement[]).find(option => option.value)?.value);
     expect(reserve).toBeTruthy(); await incoming.selectOption(reserve!);
     await decisions.getByRole('button', { name: 'Confirmar substituição', exact: true }).click();
-    await expect(decisions.getByRole('status')).toContainText(`${i + 1}/5`);
+    await expect(decisions.locator('[id$="-substitution-count"]')).toContainText(`${i + 1}/5`);
   }
   await expect(decisions.getByRole('button', { name: 'Confirmar substituição', exact: true })).toBeDisabled();
   const clock = await page.locator('.score-timer strong').innerText();
@@ -64,7 +64,7 @@ test('detailed: migração explícita, decisões, cinco trocas, pausa fullscreen
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Simular Restante', exact: true }).click();
   await returnFromSummary(page);
-  await expect(page.locator('.brand')).toContainText('Rodada 2 de 38');
+  await expect(page.locator('.topbar .ux-date > span')).toContainText('Rodada 2 de 38');
   const result = await download(page);
   const ownFixture = result.origin.fixtures.find((fixture: any) => fixture.round === 1 && [fixture.homeId, fixture.awayId].includes(result.origin.managedClubId));
   const match = result.results[ownFixture.id];

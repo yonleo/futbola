@@ -50,7 +50,7 @@ export interface MarketState {
   replacementNeeds: Record<string, Player['position'][]>; retiredIds: string[];
 }
 export function marketState(c: CalendarCareer): MarketState {
-  if ((c.origin.rulesVersion !== 'market-contracts-1' && c.origin.rulesVersion !== 'manager-career-1' && c.origin.rulesVersion !== 'staff-injuries-1' && c.origin.rulesVersion !== 'global-competitions-1') || !c.market) throw new Error('Mercado contratual não está ativo.');
+  if ((c.origin.rulesVersion !== 'market-contracts-1' && c.origin.rulesVersion !== 'manager-career-1' && c.origin.rulesVersion !== 'staff-injuries-1' && c.origin.rulesVersion !== 'global-competitions-1' && c.origin.rulesVersion !== 'ux-stadium-setpieces-1') || !c.market) throw new Error('Mercado contratual não está ativo.');
   return c.market;
 }
 export function marketActor(c: CalendarCareer, actor: CalendarActor): void {

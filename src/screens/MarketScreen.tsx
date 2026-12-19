@@ -7,7 +7,9 @@ import { marketPlayers, transferPreview, clubFinance } from '../domain/managemen
 import type { TransferPreview } from '../domain/management';
 import { ClubName } from '../components/ClubName';
 import RetroPanel from '../components/layout/RetroPanel';
-import RetroTable from '../components/layout/RetroTable';
+import RetroTable, { type RetroColumn } from '../components/layout/RetroTable';
+import { stadiumCapacityLimit, stadiumExpansionOptions, type StadiumExpansionSize } from '../domain/calendarEconomy';
+import { daysBetween } from '../domain/dates';
 import '../styles/market.css';
 import type { CalendarCareer } from '../domain/calendarTypes';
 import { calendarTransferPreview, calendarClubFinance, calendarMarketPlayers } from '../domain/calendar';
@@ -41,6 +43,7 @@ type MarketScreenProps = {
   commercialLocked?: boolean;
   onSignCommercial?: (kind: CommercialKind, profile: CommercialProfile) => void;
   onTicketPrice?: (price: number) => void;
+  onStadiumExpansion?: (size: StadiumExpansionSize) => void;
   onMembershipPlan?: (plan: MembershipPlan) => void;
   onActivate: () => void;
   onWatchlist: (id: string) => void;
@@ -78,7 +81,7 @@ function transferBlock(preview: TransferPreview, ownPlayer: boolean, active: boo
   return null;
 }
 
-export default function MarketScreen({ calendar, career, detailed, active = false, commercialLocked = false, onSignCommercial, onTicketPrice, onMembershipPlan, onActivate, onWatchlist, onTransfer, onMarketOffer, onMarketRespond, onMarketOption, financeOnly = false }: MarketScreenProps & { financeOnly?: boolean }) {
+export default function MarketScreen({ calendar, career, detailed, active = false, commercialLocked = false, onSignCommercial, onTicketPrice, onStadiumExpansion, onMembershipPlan, onActivate, onWatchlist, onTransfer, onMarketOffer, onMarketRespond, onMarketOption, financeOnly = false }: MarketScreenProps & { financeOnly?: boolean }) {
   const overallValue = (player: Player) => detailed?.simulationModel === 'attributes-1' ? playerOverall(player) : player.overall;
   const [search, setSearch] = useState('');
   const [position, setPosition] = useState<Position | ''>('');
@@ -88,6 +91,9 @@ export default function MarketScreen({ calendar, career, detailed, active = fals
   const [clubId, setClubId] = useState('');
   const [maxValue, setMaxValue] = useState('');
   const [maxSalary, setMaxSalary] = useState('');
+  const [sort, setSort] = useState({ key: 'name', direction: 'asc' as 'asc' | 'desc' });
+  const [pagination, setPagination] = useState({ key: '', page: 0 });
+  const [stadiumError, setStadiumError] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [offer, setOffer] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -108,8 +114,14 @@ export default function MarketScreen({ calendar, career, detailed, active = fals
   const economy = calendar?.management.economy ?? detailed?.management?.economy;
   const ledger = economy?.ledger.filter(entry => entry.clubId === managedClubId) ?? [];
   const dynamicClub = economy?.clubs[managedClubId];
-  const entryLabel = { transfer: 'Transferência', ticket: 'Bilheteria', wages: 'Folha salarial', prize: 'Premiação', reputation: 'Reputação', capacity: 'Capacidade do estádio', commercial: 'Contrato comercial', membership: 'Sócio-torcedor' } as const;
-  const allPlayers: MarketRow[] = calendar ? calendarMarketPlayers(calendar) : managed && detailed ? marketPlayers(detailed) : career.clubs.flatMap(club =>
+  const entryLabel = { transfer: 'Transferência', ticket: 'Bilheteria', wages: 'Folha salarial', prize: 'Premiação', reputation: 'Reputação', capacity: 'Capacidade do estádio', commercial: 'Contrato comercial', membership: 'Sócio-torcedor', stadium: 'Ampliação do estádio' } as const;
+  const contractMarket = Boolean(calendar?.market && actor && onMarketOffer && onMarketRespond && onMarketOption);
+  const stadiumEnabled = calendar?.origin.rulesVersion === 'ux-stadium-setpieces-1';
+  const stadiumOptions = stadiumEnabled && financeOnly ? stadiumExpansionOptions(calendar, managedClubId) : [];
+  const stadiumProjects = stadiumEnabled ? calendar.stadiumProjects?.filter(project => project.clubId === managedClubId) ?? [] : [];
+  const activeProject = stadiumProjects.find(project => project.status === 'active');
+  const completedProject = [...stadiumProjects].reverse().find(project => project.status === 'completed');
+  const allPlayers: MarketRow[] = financeOnly || contractMarket ? [] : calendar ? calendarMarketPlayers(calendar) : managed && detailed ? marketPlayers(detailed) : career.clubs.flatMap(club =>
     club.players.map(player => ({ club, player, value: null, salary: null,
       status: player.sourceStarter ? 'Titular' as const : 'Reserva' as const, watched: false })));
   const query = normalize(search.trim());
@@ -132,6 +144,29 @@ export default function MarketScreen({ calendar, career, detailed, active = fals
   const preview = managed && detailed && selected ? previewFor(selected.player.id) : null;
   const ownPlayer = selected?.club.id === managedClubId;
   const blocked = preview ? transferBlock(preview, ownPlayer, active, Number(offer)) : null;
+
+  const marketColumns: RetroColumn<MarketRow>[] = [
+            { key: 'name', label: 'Nome', value: row => row.player.name, render: row => <button type="button" className="market-player-name" onClick={event => openPlayer(row, event.currentTarget)} aria-controls="market-player-sheet" aria-expanded={selectedId === row.player.id}>{row.player.name}<PlayerStar level={calendar?.living?.stars[row.player.id]?.level} /></button> },
+            { key: 'position', label: 'Posição', value: row => POSITIONS[row.player.position] },
+            { key: 'age', label: 'Idade', numeric: true, value: row => row.player.age },
+            { key: 'club', label: 'Clube', value: row => row.club.name, render: row => <ClubName club={row.club} /> },
+            { key: 'overall', label: 'Overall', numeric: true, value: row => overallValue(row.player), render: row => <span title="Força gerada para a simulação, não uma avaliação real.">{number.format(overallValue(row.player))}</span> },
+            { key: 'value', label: 'Valor', numeric: true, value: row => row.value ?? -1, render: row => formatMoney(row.value) },
+            { key: 'salary', label: 'Salário', numeric: true, value: row => row.salary ?? -1, render: row => formatMoney(row.salary) },
+            { key: 'status', label: 'Status', value: row => row.status },
+            { key: 'watched', label: 'Observação', value: row => row.watched ? 1 : 0, render: row => managed ? <button type="button" className="market-watch" aria-pressed={row.watched} aria-label={`${row.watched ? 'Deixar de observar' : 'Observar'} ${row.player.name}`} onClick={() => observe(row.player.id)}>{row.watched ? 'Observado' : 'Observar'}</button> : '—' },
+          ];
+  const sortColumn = marketColumns.find(column => column.key === sort.key)!;
+  const sortedRows = [...rows].sort((a, b) => {
+    const x = sortColumn.value(a), y = sortColumn.value(b);
+    const order = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'pt-BR', { numeric: true });
+    return (sort.direction === 'asc' ? order : -order) || a.player.id.localeCompare(b.player.id);
+  });
+  const pageKey = JSON.stringify([search, position, ageRange, overallRange, status, clubId, maxValue, maxSalary, sort.key, sort.direction, financeOnly, managedClubId]);
+  const page = Math.min(pagination.key === pageKey ? pagination.page : 0, Math.max(0, Math.ceil(rows.length / 50) - 1));
+  useEffect(() => { setPagination({ key: pageKey, page: 0 }); }, [pageKey]);
+  const pageStart = page * 50;
+  const pageRows = sortedRows.slice(pageStart, pageStart + 50);
 
   useEffect(() => {
     if (selectedId) sheetHeading.current?.focus();
@@ -222,6 +257,9 @@ export default function MarketScreen({ calendar, career, detailed, active = fals
           ]} /> : !contract && <p className="muted">Nenhuma oferta disponível no momento.</p>}
         </section>;
       })}
+      <div className="ux-finance-grid">
+      <section className="ux-ticket-card" aria-label="Controle de ingresso">
+      <h4>Ingresso</h4>
       <form className="market-offer" onSubmit={event => {
         event.preventDefault();
         if (commercialBlocked || !onTicketPrice) return;
@@ -233,6 +271,41 @@ export default function MarketScreen({ calendar, career, detailed, active = fals
         <p id="commercial-ticket-note" className="table-help">Valor atual: {money.format(living.commercial.ticketPrice)}. Recomendado: {money.format(recommendedTicket(calendar, managedClubId))}. O preço é livre; não há previsão de público nesta tela.</p>
         <button type="submit" disabled={commercialBlocked || !onTicketPrice || !ticketValid}>Aplicar ingresso</button>
       </form>
+      </section>
+      {stadiumEnabled && dynamicClub && <section className="ux-stadium-card" aria-labelledby="stadium-expansion-heading">
+        <h4 id="stadium-expansion-heading">Estádio &amp; Ampliação</h4>
+        <p>{career.clubs.find(club => club.id === managedClubId)?.stadium}</p>
+        <dl className="club-facts">
+          <div><dt>Capacidade atual</dt><dd>{dynamicClub.stadiumCapacity.toLocaleString('pt-BR')} lugares</dd></div>
+          <div><dt>Teto pelo porte atual</dt><dd>{stadiumCapacityLimit(calendar, managedClubId).toLocaleString('pt-BR')} lugares</dd></div>
+          <div><dt>Teto global de ampliação</dt><dd>80.000 lugares</dd></div>
+        </dl>
+        {calendar.origin.clubs.find(club => club.id === managedClubId)!.capacity > 80000 && <p className="table-help">Capacidade de origem acima de 80.000 preservada, sem novas ampliações.</p>}
+        <p className="table-help">Capacidade permanece integral durante a obra. Custo debitado no início; compromissos e uma folha mensal ficam protegidos.</p>
+        {activeProject && <section className="ux-stadium-progress" aria-label="Obra de estádio em andamento">
+          <p role="status">Obra em andamento: +{activeProject.seatsAdded.toLocaleString('pt-BR')} lugares, capacidade final {activeProject.targetCapacity.toLocaleString('pt-BR')}.</p>
+          <p>Início: <time dateTime={activeProject.startDate}>{activeProject.startDate.split('-').reverse().join('/')}</time>. Conclusão prevista: <time dateTime={activeProject.completionDate}>{activeProject.completionDate.split('-').reverse().join('/')}</time>.</p>
+          <progress aria-label="Progresso da obra em dias civis" max={daysBetween(activeProject.startDate, activeProject.completionDate)} value={Math.max(0, Math.min(daysBetween(activeProject.startDate, calendar.currentDate), daysBetween(activeProject.startDate, activeProject.completionDate)))} />
+          <p>{Math.max(0, Math.min(daysBetween(activeProject.startDate, calendar.currentDate), daysBetween(activeProject.startDate, activeProject.completionDate)))} de {daysBetween(activeProject.startDate, activeProject.completionDate)} dias civis; {Math.max(0, daysBetween(calendar.currentDate, activeProject.completionDate))} restantes.</p>
+        </section>}
+        {completedProject && <p className="ux-stadium-completed" role="status">Ampliação concluída em {(completedProject.completedDate ?? completedProject.completionDate).split('-').reverse().join('/')}: +{completedProject.seatsAdded.toLocaleString('pt-BR')} lugares, capacidade entregue {completedProject.targetCapacity.toLocaleString('pt-BR')}.</p>}
+        <div className="ux-stadium-options">{stadiumOptions.map(option => <section key={option.size} className="ux-stadium-option" data-size={option.size}>
+          <h5>Ampliação {({ small: 'pequena', medium: 'média', large: 'grande' } as const)[option.size]}</h5>
+          <p>+{option.seatsAdded.toLocaleString('pt-BR')} lugares · capacidade final {option.targetCapacity.toLocaleString('pt-BR')}</p>
+          <p>{money.format(option.cost)} · {option.days} dias civis</p>
+          <p className="table-help">Quantidade ajustada ao teto vigente.</p>
+          {option.reason && <p className="table-help">{option.reason}</p>}
+          <button type="button" disabled={commercialBlocked || !!activeProject || !option.allowed || !onStadiumExpansion} onClick={() => {
+            if (commercialBlocked || activeProject || !option.allowed || !onStadiumExpansion) return;
+            setStadiumError('');
+            if (!window.confirm(`Iniciar ampliação ${({ small: 'pequena', medium: 'média', large: 'grande' } as const)[option.size]} por ${money.format(option.cost)}? +${option.seatsAdded.toLocaleString('pt-BR')} lugares; capacidade final ${option.targetCapacity.toLocaleString('pt-BR')}. Prazo: ${option.days} dias civis. O débito é integral agora; a capacidade só muda na conclusão.`)) return;
+            try { onStadiumExpansion(option.size); }
+            catch (cause) { setStadiumError(cause instanceof Error ? cause.message : 'Não foi possível iniciar a ampliação.'); }
+          }}>Iniciar ampliação {({ small: 'pequena', medium: 'média', large: 'grande' } as const)[option.size]}</button>
+        </section>)}</div>
+        {stadiumError && <p className="error" role="alert">{stadiumError}</p>}
+      </section>}
+      </div>
       <fieldset disabled={commercialBlocked || !onMembershipPlan}>
         <legend>Estratégia de sócio-torcedor</legend>
         <p className="table-help">Planos do clube, não patrocinadores. Atual: {membershipLabels[living.commercial.membership]}.</p>
@@ -240,6 +313,7 @@ export default function MarketScreen({ calendar, career, detailed, active = fals
       </fieldset>
       {commercialError && <p className="market-error" role="alert">{commercialError}</p>}
     </section>}
+    {!financeOnly && <>
     <div className="market-quick-filters">
       <div className="market-field market-search-field"><label htmlFor="market-search">Pesquisar jogador</label>
         <input id="market-search" type="search" value={search} onChange={event => setSearch(event.target.value)} autoComplete="off" placeholder="Pesquisar jogador" />
@@ -287,27 +361,28 @@ export default function MarketScreen({ calendar, career, detailed, active = fals
       <p className="filter-count">{rows.length} de {allPlayers.length} jogadores</p>
       <button type="button" onClick={() => { setSearch(''); setPosition(''); setAgeRange(''); setOverallRange(''); setStatus(''); setClubId(''); setMaxValue(''); setMaxSalary(''); }}>Limpar filtros</button>
     </div>
+    <nav className="ux-market-pagination" aria-label="Páginas do mercado">
+      <p role="status">Exibindo {rows.length ? pageStart + 1 : 0}–{Math.min(pageStart + 50, rows.length)} de {rows.length}</p>
+      <button type="button" disabled={page === 0} onClick={() => setPagination({ key: pageKey, page: page - 1 })}>Anterior</button>
+      <span>Página {page + 1} de {Math.max(1, Math.ceil(rows.length / 50))}</span>
+      <button type="button" disabled={pageStart + 50 >= rows.length} onClick={() => setPagination({ key: pageKey, page: page + 1 })}>Próxima</button>
+    </nav>
     <div className={`market-workspace${selected ? ' market-has-sheet' : ''}`}>
       <div className="market-results">
-        <RetroTable<MarketRow>
-          caption="Jogadores da liga. Ordene pelos cabeçalhos e abra a ficha pelo nome. Overall e economia simulados."
-          className="market-table"
-          rows={rows}
-          rowKey={row => row.player.id}
-          rowClass={row => row.player.id === selectedId ? 'market-selected-row' : ''}
-          defaultSort={{ key: 'name', direction: 'asc' }}
-          columns={[
-            { key: 'name', label: 'Nome', value: row => row.player.name, render: row => <button type="button" className="market-player-name" onClick={event => openPlayer(row, event.currentTarget)} aria-controls="market-player-sheet" aria-expanded={selectedId === row.player.id}>{row.player.name}<PlayerStar level={calendar?.living?.stars[row.player.id]?.level} /></button> },
-            { key: 'position', label: 'Posição', value: row => POSITIONS[row.player.position] },
-            { key: 'age', label: 'Idade', numeric: true, value: row => row.player.age },
-            { key: 'club', label: 'Clube', value: row => row.club.name, render: row => <ClubName club={row.club} /> },
-            { key: 'overall', label: 'Overall', numeric: true, value: row => overallValue(row.player), render: row => <span title="Força gerada para a simulação, não uma avaliação real.">{number.format(overallValue(row.player))}</span> },
-            { key: 'value', label: 'Valor', numeric: true, value: row => row.value ?? -1, render: row => formatMoney(row.value) },
-            { key: 'salary', label: 'Salário', numeric: true, value: row => row.salary ?? -1, render: row => formatMoney(row.salary) },
-            { key: 'status', label: 'Status', value: row => row.status },
-            { key: 'watched', label: 'Observação', value: row => row.watched ? 1 : 0, render: row => managed ? <button type="button" className="market-watch" aria-pressed={row.watched} aria-label={`${row.watched ? 'Deixar de observar' : 'Observar'} ${row.player.name}`} onClick={() => observe(row.player.id)}>{row.watched ? 'Observado' : 'Observar'}</button> : '—' },
-          ]}
-        />
+        <div className="table-scroll" tabIndex={0} role="region" aria-label="Jogadores da liga; ordenação global e páginas de 50 atletas">
+          <table className="retro-table market-table">
+            <caption className="sr-only">Jogadores da liga. Ordene pelos cabeçalhos e abra a ficha pelo nome. Overall e economia simulados.</caption>
+            <thead><tr>{marketColumns.map(column => <th scope="col" key={column.key} className={column.numeric ? 'numeric' : undefined}
+              aria-sort={sort.key === column.key ? sort.direction === 'asc' ? 'ascending' : 'descending' : 'none'}>
+              <button type="button" className="sort-button" onClick={() => setSort(current => ({ key: column.key, direction: current.key === column.key && current.direction === 'asc' ? 'desc' : 'asc' }))}>
+                {column.label}<span className="sort-mark" aria-hidden="true">{sort.key === column.key ? sort.direction === 'asc' ? '▴' : '▾' : '↕'}</span>
+              </button>
+            </th>)}</tr></thead>
+            <tbody>{pageRows.map(row => <tr key={row.player.id} className={row.player.id === selectedId ? 'market-selected-row' : ''}>
+              {marketColumns.map(column => <td key={column.key} className={column.numeric ? 'numeric' : undefined}>{column.render ? column.render(row) : column.value(row)}</td>)}
+            </tr>)}</tbody>
+          </table>
+        </div>
         {!rows.length && <p className="market-empty">{status === 'Livre'
           ? 'Não há agentes livres nesta base. Nenhum jogador sem clube foi inventado.'
           : status === 'Observados' && !managed
@@ -359,5 +434,6 @@ export default function MarketScreen({ calendar, career, detailed, active = fals
     </div>
     {error && <p className="market-error" role="alert">{error}</p>}
     <p className="market-help market-footnote">Overall e atributos gerados para teste, não uma avaliação real. O potencial da fonte não equivale à força atual.</p>
+    </>}
   </RetroPanel>;
 }

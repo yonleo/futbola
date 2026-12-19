@@ -128,7 +128,7 @@ test('global B: seleção multipacote cria continentais com grupos e seleções 
   await expect(page.getByRole('button', { name: 'Avançar Calendário', exact: true })).toBeVisible();
 
   const initial = await downloadCareer(page);
-  expect(initial.career.origin.rulesVersion).toBe('global-competitions-1');
+  expect(initial.career.origin.rulesVersion).toBe('ux-stadium-setpieces-1');
   expect(initial.career.origin.clubs).toHaveLength(8);
   expect(initial.career.origin.competitions).toHaveLength(2);
   expect(initial.career.global?.model).toBe('global-competitions-1');

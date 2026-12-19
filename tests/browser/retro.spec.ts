@@ -24,7 +24,7 @@ test('interface: rodada fullscreen, pausa estável e resultado igual ao modo rá
   const quick = await download(page);
   page.once('dialog', dialog => dialog.accept());
   await page.locator('input[type=file]').setInputFiles({ name: 'base.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(original)) });
-  await expect(page.getByRole('status')).toHaveText('Carreira carregada.');
+  await expect(page.locator('.status-strip .status')).toHaveText('Carreira carregada.');
   await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
   await expectMatchdayShell(page);
   await expect.poll(async () => parseInt(await page.locator('.live-minute').innerText(), 10)).toBeGreaterThan(0);
@@ -39,7 +39,7 @@ test('interface: rodada fullscreen, pausa estável e resultado igual ao modo rá
   await expect.poll(async () => parseInt(await page.locator('.live-minute').innerText(), 10)).toBeGreaterThan(newMinute);
   await page.getByRole('button', { name: 'Finalizar rodada', exact: true }).click();
   await returnFromSummary(page);
-  await expect(page.locator('.brand')).toContainText('Rodada 2 de 38');
+  await expect(page.locator('.topbar .ux-date > span')).toContainText('Rodada 2 de 38');
   expect(await download(page)).toEqual(quick);
   await page.getByRole('button', { name: 'Mercado', exact: true }).click();
   await page.getByLabel('Pesquisar jogador', { exact: true }).fill('teste sem resultado');

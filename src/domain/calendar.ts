@@ -25,7 +25,7 @@ import { initializeNationalTeams, advanceNationalTeams, onInternationalDuty } fr
 import { startDetailedMatch } from './matchEngine';
 import { decideRound, finishRound, stepMinute, resumeRound } from './roundSimulator';
 import { playerSalary, playerValue } from './management';
-import { createCalendarEconomy, calendarCash, calendarEntry, calendarMoney, closeCalendarMonth, calendarMatchEconomy, calendarCompetitionPrizes, setCalendarCapacityState } from './calendarEconomy';
+import { createCalendarEconomy, calendarCash, calendarEntry, calendarMoney, closeCalendarMonth, calendarMatchEconomy, calendarCompetitionPrizes, setCalendarCapacityState, completeStadiumProjects } from './calendarEconomy';
 
 export type { CalendarCareer, CalendarOptions, CalendarActor, CalendarMatchday, CalendarPauseReason } from './calendarTypes';
 
@@ -56,7 +56,7 @@ function assertNoDecision(c: CalendarCareer) {
 
 export function createCalendarCareer(dataset: Dataset | ModernDataset, clubId: string, seed: number, name = 'Treinador solo', options: CalendarOptions = {
 }, rulesVersion?: CalendarCareer['origin']['rulesVersion']): CalendarCareer {
-  if (rulesVersion !== undefined && rulesVersion !== 'living-club-1' && rulesVersion !== 'market-contracts-1' && rulesVersion !== 'manager-career-1' && rulesVersion !== 'staff-injuries-1' && rulesVersion !== 'global-competitions-1') throw new Error('Regras da carreira inválidas.');
+  if (rulesVersion !== undefined && rulesVersion !== 'living-club-1' && rulesVersion !== 'market-contracts-1' && rulesVersion !== 'manager-career-1' && rulesVersion !== 'staff-injuries-1' && rulesVersion !== 'global-competitions-1' && rulesVersion !== 'ux-stadium-setpieces-1') throw new Error('Regras da carreira inválidas.');
   const competitions = structuredClone(dataset.competitions ?? (dataset.schemaVersion === 1 ? [{
     ...dataset.competition,
     tier: 1,
@@ -116,7 +116,7 @@ export function createCalendarCareer(dataset: Dataset | ModernDataset, clubId: s
     transferWindows,
     events
   };
-  const global = rulesVersion === 'global-competitions-1';
+  const global = rulesVersion === 'global-competitions-1' || rulesVersion === 'ux-stadium-setpieces-1';
   const generated = global ? buildContinentalCompetitions(competitions, clubs, year, seed >>> 0) : [];
   const activeCompetitions = [...competitions, ...generated];
   const plan = buildCompetitionPlan(activeCompetitions, year, start, end, seed >>> 0, global ? {global:true} : undefined), players = Object.fromEntries(ids.map(id => [id, {
@@ -192,6 +192,7 @@ export function createCalendarCareer(dataset: Dataset | ModernDataset, clubId: s
   if (rulesVersion === 'manager-career-1' || rulesVersion === 'staff-injuries-1' || global) initializeProfessional(career);
   if (rulesVersion === 'staff-injuries-1' || global) { initializeStaff(career); career.medical={model:'staff-injuries-1',players:Object.fromEntries(ids.map(id=>[id,{history:[]}]))}; }
   if (global) { career.global={model:'global-competitions-1',competitions:generated,postponements:[]}; initializeNationalTeams(career); }
+  if (rulesVersion === 'ux-stadium-setpieces-1') career.stadiumProjects = [];
   return career;
 }
 
@@ -352,6 +353,7 @@ export function startCalendarMatchday(c: CalendarCareer): CalendarMatchday {
           homeTactics: tactics(home.id,homeManager),
           awayTactics: tactics(away.id,awayManager),
           ...(c.medical ? {medicalContext:calendarMedicalContext(c,f.id)} : {}),
+          ...(c.origin.rulesVersion === 'ux-stadium-setpieces-1' ? {setPieceContext:{rules:'ux-stadium-setpieces-1' as const,home:homeManager ? c.managerStates[homeManager.id].setPieceTakers : undefined,away:awayManager ? c.managerStates[awayManager.id].setPieceTakers : undefined}} : {}),
           ...(c.professional ? {tacticalRules:'manager-career-1' as const,homeManagerProfile:profile(home.id),awayManagerProfile:profile(away.id)} : {})
         })
       };
@@ -478,8 +480,10 @@ export function commitCalendarMatchday(c: CalendarCareer, round: CalendarMatchda
         development(next, live.player, a.minutes, live.rating, false, clubs.find(x=>x.id===team.id)!.players);
       }
       const m = next.humanManagers.find(m => m.clubId === team.id);
-      if (m)
+      if (m) {
         next.managerStates[m.id].tactics = structuredClone(team.tactics);
+        if (c.origin.rulesVersion === 'ux-stadium-setpieces-1' && team.setPieceTakers !== undefined) next.managerStates[m.id].setPieceTakers = structuredClone(team.setPieceTakers);
+      }
     }
   }
   const plan = advanceCompetitions({
@@ -556,6 +560,7 @@ export function advanceDay(c: CalendarCareer, recordedDeals?: import('./contract
       if(!nationalDuty && next.medical && injuryStatus(next.medical.players[p.id],tomorrow)==='fit'){const rng=random(hash(`${next.origin.seed}:medical-training:${tomorrow}:${p.id}`));const injury=rollInjury(p.id,club.id,tomorrow,medicalRiskContext(next,p,club.id,'training',tomorrow),rng,`training:${tomorrow}:${p.id}`);if(injury)next.medical.players[p.id]=applyInjury(next.medical.players[p.id]??{history:[]},injury);}
     }
   next.currentDate = tomorrow;
+  completeStadiumProjects(next);
   if(next.international)advanceNationalTeams(next);
   if(next.global)postponeUnavailableInternationalFixtures(next);
   if(calendarSeasonCompleted(next) && next.living && !next.living.settledYears.includes(next.seasonYear))settleLivingSeason(next);
@@ -602,6 +607,20 @@ export function setCalendarTactics(c: CalendarCareer, actor: CalendarActor, tact
     actor,
     tactics: valid
   });
+}
+
+export function setCalendarSetPieceTakers(c: CalendarCareer, actor: CalendarActor, takers: import('./detailedTypes').SetPieceTakers): CalendarCareer {
+  const m = manager(c, actor);
+  if (c.origin.rulesVersion !== 'ux-stadium-setpieces-1' || !takers || typeof takers !== 'object' || Array.isArray(takers)) throw new Error('Escolha de cobradores não está ativa.');
+  const ids = new Set(calendarCurrentClubs(c).find(club => club.id === m.clubId)!.players.map(p => p.id));
+  const valid: import('./detailedTypes').SetPieceTakers = {};
+  for (const [key, value] of Object.entries(takers)) {
+    if (!['penalty','freeKick','corner'].includes(key) || (value !== null && (typeof value !== 'string' || !ids.has(value)))) throw new Error('Cobrador deve pertencer ao elenco do clube.');
+    valid[key as keyof typeof valid] = value;
+  }
+  const next = structuredClone(c);
+  next.managerStates[m.id].setPieceTakers = valid;
+  return appendCalendarTransition(next, {type:'setPieceTakers',actor,takers:valid});
 }
 
 export function setCalendarFocus(c: CalendarCareer, actor: CalendarActor, focus: TrainingFocus): CalendarCareer {
@@ -742,6 +761,7 @@ export function toggleCalendarWatchlist(c: CalendarCareer, id: string): Calendar
 
 export function updateCalendarCapacity(c: CalendarCareer, actor: CalendarActor, capacity: number): CalendarCareer {
   manager(c, actor);
+  if (c.origin.rulesVersion === 'ux-stadium-setpieces-1') throw new Error('Amplie o estádio por uma obra com custo e prazo.');
   const next = structuredClone(c);
   setCalendarCapacityState(next, actor, capacity);
   return appendCalendarTransition(next, {

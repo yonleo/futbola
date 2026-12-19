@@ -9,12 +9,26 @@ import { starComposureBonus, starFatigueMultiplier } from './stars';
 import { ATTRIBUTE_BALANCE as B } from './matchBalance';
 import { rollInjury, type InjuryRiskContext } from './injuries';
 import type { Club } from './types';
-import type { DetailedEvent, DetailedMatch, LivePlayer, LiveTeam, MatchCommand, MatchOptions, Side, Zone } from './detailedTypes';
+import type { DetailedEvent, DetailedMatch, LivePlayer, LiveTeam, MatchCommand, MatchOptions, SetPieceTakers, Side, Zone } from './detailedTypes';
 
 // attributes-1: regras novas opt-in. Nenhum cálculo de events-1/legacy é alterado.
 const otherSide = (side: Side): Side => side === 'home' ? 'away' : 'home';
 const active = (team: LiveTeam) => team.lineup.flatMap(id => id ? [team.players[id]] : []);
 const field = (team: LiveTeam) => active(team).filter(p => p.player.position !== 'GK');
+function manualTaker(s: DetailedMatch, team: LiveTeam, kind: keyof SetPieceTakers): LivePlayer | undefined {
+  if (s.setPieceContext?.rules !== 'ux-stadium-setpieces-1') return undefined;
+  const id = team.setPieceTakers?.[kind];
+  if (!id || !Object.hasOwn(team.players, id)) return undefined;
+  const player = team.players[id];
+  return player.status === 'playing' && team.lineup.includes(id) ? player : undefined;
+}
+function validateSetPieceTakers(team: LiveTeam, takers: SetPieceTakers) {
+  if (!takers || typeof takers !== 'object' || Array.isArray(takers)
+    || Object.keys(takers).some(key => !['penalty', 'freeKick', 'corner'].includes(key))
+    || Object.values(takers).some(id => id !== undefined && id !== null && (typeof id !== 'string' || !Object.hasOwn(team.players, id)))) {
+    throw new Error('Cobradores inválidos: selecione jogadores do próprio clube ou automático.');
+  }
+}
 const slot = (p: LivePlayer, team: LiveTeam) => tacticalSlots(team.tactics)[p.slot!];
 const effective = (p: LivePlayer): PlayerAttributes => {
   const attributes = getEffectivePlayerAttributes(p.player, p.energy, true, p.medical);
@@ -102,6 +116,13 @@ export function startAttributeMatch(home: Club, away: Club, options: MatchOption
       p.medical = { sacrifice: s.medicalContext.players[p.player.id]?.sacrifice ?? false };
     }
   }
+  if (options.setPieceContext?.rules === 'ux-stadium-setpieces-1') {
+    s.setPieceContext = structuredClone(options.setPieceContext);
+    for (const side of ['home', 'away'] as const) {
+      const takers = options.setPieceContext[side];
+      if (takers) s[side].setPieceTakers = structuredClone(takers);
+    }
+  }
   s.simulationModel = 'attributes-1'; s.result.simulationModel = 'attributes-1'; s.sequenceCount = 0;
   const strength = (t: LiveTeam) => { const a = attributeTeamStrength(t); return Math.round((a.defense + a.midfield + a.attack + a.keeper) * 25) / 100; };
   s.result.context = { ...(options.competitionId ? { competitionId: options.competitionId } : {}), homeStrength: strength(s.home), awayStrength: strength(s.away) };
@@ -135,6 +156,14 @@ function managerCommand(s: DetailedMatch, side: Side, command: MatchCommand) {
   return emit(s, { type: 'substitution', teamId: team.id, playerId: outgoing.player.id, otherPlayerId: incoming.player.id });
 }
 export function attributeDecision(s: DetailedMatch, side: Side, command: MatchCommand): DetailedMatch {
+  if (command.type === 'tactics' && command.setPieceTakers !== undefined) {
+    if (s.setPieceContext?.rules !== 'ux-stadium-setpieces-1') throw new Error('Cobradores manuais exigem regras ux-stadium-setpieces-1.');
+    if (side !== 'home' && side !== 'away') throw new Error('Lado inválido.');
+    if (s.status === 'finished') throw new Error('A partida já terminou.');
+    validateSetPieceTakers(s[side], command.setPieceTakers);
+    s = cloneStep(s);
+    s[side].setPieceTakers = structuredClone(command.setPieceTakers);
+  }
   if (s.tacticalRules === 'manager-career-1' || s.medicalContext && command.type === 'substitute') {
     if (side !== 'home' && side !== 'away') throw new Error('Lado inválido.');
     if (s.status === 'finished') throw new Error('A partida já terminou.');
@@ -377,10 +406,15 @@ export function stepAttributeMinute(state: DetailedMatch): DetailedMatch {
       const a = effective(p);
       return delivery === 'penalty' ? a.cobrancaDePenalti : delivery === 'directFreeKick' ? a.cobrancaDeFalta : lateral ? mix(a, { cabeceio: .65, forca: .35 }) : mix(a, { finalizacao: .7, explosao: .3 });
     };
-    const shooter = directShot ? [...active(team)].sort((a, b) => shotScore(b) - shotScore(a) || a.player.id.localeCompare(b.player.id))[0] : weighted(restart === 'corner' ? field(team) : attackers.length ? attackers : field(team), shotScore);
+    const manualShooter = directShot ? manualTaker(s, team, delivery === 'penalty' ? 'penalty' : 'freeKick') : undefined;
+    const manualCreator = restart === 'corner' || delivery === 'crossFreeKick' ? manualTaker(s, team, 'corner') : undefined;
+    const finishers = restart === 'corner' ? field(team) : attackers.length ? attackers : field(team);
+    const manualFinishers = manualCreator ? finishers.filter(p => p !== manualCreator) : finishers;
+    const shooter = manualShooter ?? (directShot ? [...active(team)].sort((a, b) => shotScore(b) - shotScore(a) || a.player.id.localeCompare(b.player.id))[0]
+      : weighted(manualFinishers.length ? manualFinishers : active(team).filter(p => p !== manualCreator), shotScore));
     const creators = field(team).filter(p => p !== shooter && slot(p, team).y >= 35);
     const availableCreators = creators.length ? creators : field(team).filter(p => p !== shooter);
-    creator = directShot || !availableCreators.length ? undefined : weighted(availableCreators, p => lateral ? mix(effective(p), { cruzamento: .65, visaoDeJogo: .35 }) : creativeAbility(p));
+    creator = manualCreator ?? (directShot || !availableCreators.length ? undefined : weighted(availableCreators, p => lateral ? mix(effective(p), { cruzamento: .65, visaoDeJogo: .35 }) : creativeAbility(p)));
     const skill = creator ? lateral ? wideAbility(creator) : creativeAbility(creator) : 65;
     let volume = B.creation * mod.volume * clamp(1 + (skill - rivalStrength.defense) / 200, .45, 1.7) * (ownStrength.count / 11) ** 2;
     if (team.tactics.style === 'counter') volume *= .7;

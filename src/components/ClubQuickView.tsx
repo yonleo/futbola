@@ -15,10 +15,13 @@ const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
 
 export default function ClubQuickView({ club, standing, onClose }: ClubQuickViewProps) {
   const closeButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => { closeButton.current?.focus(); }, [club.id]);
+  useEffect(() => {
+    const button = closeButton.current;
+    if (button && !button.closest('[hidden], [inert], [aria-hidden="true"]')) button.focus();
+  }, [club.id]);
   useEffect(() => {
     function closeOnEscape(event: KeyboardEvent) {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.defaultPrevented || closeButton.current?.closest('[hidden], [inert], [aria-hidden="true"]')) return;
       event.preventDefault();
       onClose();
     }

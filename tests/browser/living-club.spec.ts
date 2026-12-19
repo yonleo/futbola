@@ -31,7 +31,7 @@ test('clube vivo: ofertas, ingresso, estratégia, reputação e save v4 sem rede
   await expect(page.locator('#commercial-ticket-note')).toContainText('99');
   await page.getByRole('button',{name:'Popular',exact:true}).click();
   const state=await save(page),clubId=state.humanManagers[0].clubId;
-  expect(state.origin.rulesVersion).toBe('global-competitions-1');
+  expect(state.origin.rulesVersion).toBe('ux-stadium-setpieces-1');
   expect(state.living.clubs[clubId].commercial.ticketPrice).toBe(99);
   expect(state.living.clubs[clubId].commercial.membership).toBe('popular');
   expect(state.living.clubs[clubId].commercial.contracts[0].endYear-state.seasonYear).toBe(2);

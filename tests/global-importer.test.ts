@@ -32,6 +32,9 @@ function fixture() {
   club(zip, 'eng', 'united', 20, false); club(zip, 'eng', 'city', 18, false);
   club(zip, 'nzl', 'without-league', 30);
   zip.file('database-main/scripts/run.js', 'throw new Error("must never execute")');
+  // ZIP entry timestamps are part of the source bytes. Freeze them so two
+  // synthetic archives stay identical even when builds cross a clock tick.
+  zip.forEach((_name: string, entry: { date: Date }) => { entry.date = new Date(importedAt); });
   return zip;
 }
 async function build(zip = fixture(), options = {}) {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Career } from '../domain/types';
 import type { CalendarMedicalPause } from '../domain/calendarTypes';
 import type { DetailedCareer, DetailedRound, MatchCommand } from '../domain/detailedTypes';
@@ -34,6 +34,25 @@ export default function DetailedLiveRoundScreen({ career, detailed, session, las
   const finals = career.fixtures.filter(fixture => (calendarDate ? round?.matches.some(match => match.fixtureId === fixture.id) : fixture.round === summaryRound) && fixture.result);
   const last = finals.find(fixture => [fixture.homeId, fixture.awayId].includes(career.managedClubId));
   const result = match?.result ?? (last ? detailed.results[last.id] : undefined);
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey || !session) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest('input, select, textarea, button, a, [contenteditable]:not([contenteditable="false"]), [role="textbox"]')) return;
+      if (target instanceof HTMLElement && target.isContentEditable) return;
+      if (event.code === 'Space' || event.key === ' ') {
+        if (medicalPause) return;
+        event.preventDefault();
+        if (paused) onResume(); else onPause();
+      } else {
+        const rates: Record<string, '1' | '2' | '4' | '8'> = { '1': '1', '2': '2', '3': '4', '4': '8' };
+        const rate = rates[event.key];
+        if (rate) { event.preventDefault(); onSpeed(rate); }
+      }
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [session, paused, medicalPause, onPause, onResume, onSpeed]);
   const ratings = match ? [match.home, match.away].flatMap(team => Object.values(team.players).map(player => ({ id: player.player.id, name: player.player.name, team: name(team.id), rating: player.enteredAt === null ? null : player.rating })))
     : Object.entries(result?.ratings ?? {}).map(([id, rating]) => ({ id, name: playerName(id), team: name(career.clubs.find(club => club.players.some(player => player.id === id))!.id), rating }));
   const postGame = <RetroPanel title="Resumo Final da Rodada" className="post-round-summary">
@@ -72,7 +91,7 @@ export default function DetailedLiveRoundScreen({ career, detailed, session, las
       {!own && <p className="screen-note">Seu clube folga nesta rodada. Acompanhando outra partida.</p>}
       {own && selected?.fixtureId !== own.fixtureId && <button type="button" onClick={() => setSelectedId(own.fixtureId)}>Voltar à minha partida</button>}
       <div className="match-center-grid">
-        <section className="field-column" aria-label="Campo e fluxo"><RetroPanel title="Campo tático"><MatchPitch key={selected!.fixtureId} match={match} managedClubId={career.managedClubId} onChooseSubstitute={chooseSubstitute} /></RetroPanel>
+        <section className="field-column" aria-label="Campo e fluxo"><RetroPanel title="Campo tático"><MatchPitch key={selected!.fixtureId} match={match} managedClubId={career.managedClubId} onChooseSubstitute={chooseSubstitute} onDecision={session && selected?.fixtureId === own?.fixtureId && match.status !== 'finished' ? onDecision : undefined} disabled={!session || match.status === 'finished' || selected?.fixtureId !== own?.fixtureId} /></RetroPanel>
           <RetroPanel title="Fluxo de jogo"><MomentumChart key={selected!.fixtureId} points={match.result.momentumByMinute} events={match.result.events} homeName={name(match.home.id)} awayName={name(match.away.id)} playerNames={Object.fromEntries(career.clubs.flatMap(club => club.players.map(player => [player.id, player.name])))} /></RetroPanel>
         </section>
         <section className="data-column" aria-label="Estatísticas e narração"><RetroPanel title="Estatísticas da partida"><LiveMatchStats result={match.result} homeName={name(match.home.id)} awayName={name(match.away.id)} /></RetroPanel><RetroPanel title="Lances ao vivo"><LiveEventFeed result={match.result} career={career} match={match} /></RetroPanel></section>

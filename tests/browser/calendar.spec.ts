@@ -97,10 +97,12 @@ test('calendário: botão do Corinthians avança de janeiro até Corinthians x S
   await page.locator('input[value="bra:corinthians"]').check();
   await page.getByRole('button', { name: 'Iniciar carreira', exact: true }).click();
   await expect(page.locator('.topbar time')).toHaveText('01/01/2027');
+  await page.getByRole('button', { name: 'Clube', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Próximo jogo', exact: true })).toContainText('Corinthians');
   await advanceCalendarToMatch(page);
   await expect(page.getByRole('button', { name: 'Jogar rodada', exact: true })).toBeVisible({ timeout: 30000 });
   await expect(page.locator('.topbar time')).toHaveText('17/01/2027');
+  await page.getByRole('button', { name: 'Clube', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Próximo jogo', exact: true })).toContainText('0 dias restantes');
   expect(await page.locator('[role=alert]').count()).toBe(0);
   expect(errors).toEqual([]);

@@ -32,7 +32,7 @@ export interface StaffState {
   history: StaffHistoryEntry[]; lastSeason: number; lastDailyDate?: string;
 }
 function state(c: CalendarCareer): StaffState {
-  if ((c.origin.rulesVersion !== 'staff-injuries-1' && c.origin.rulesVersion !== 'global-competitions-1') || !c.staff) throw new Error('Comissão técnica não está ativa.');
+  if ((c.origin.rulesVersion !== 'staff-injuries-1' && c.origin.rulesVersion !== 'global-competitions-1' && c.origin.rulesVersion !== 'ux-stadium-setpieces-1') || !c.staff) throw new Error('Comissão técnica não está ativa.');
   return c.staff;
 }
 function actorClub(c: CalendarCareer, actor: CalendarActor): void {
@@ -66,7 +66,7 @@ function record(c: CalendarCareer, member: StaffMember, clubId: string, reason: 
 }
 /** Synthetic identities and isolated RNG never consume match or injury RNG. */
 export function initializeStaff(c: CalendarCareer): void {
-  if ((c.origin.rulesVersion !== 'staff-injuries-1' && c.origin.rulesVersion !== 'global-competitions-1') || c.staff) return;
+  if ((c.origin.rulesVersion !== 'staff-injuries-1' && c.origin.rulesVersion !== 'global-competitions-1' && c.origin.rulesVersion !== 'ux-stadium-setpieces-1') || c.staff) return;
   c.staff = { model: 'staff-injuries-1', members: {}, clubs: {}, pool: [], history: [], lastSeason: c.seasonYear };
   const first = ['Adriano', 'Breno', 'Caio', 'Davi', 'Eduardo', 'Fábio', 'Gabriel', 'Henrique'];
   const last = ['Alves', 'Barros', 'Campos', 'Duarte', 'Esteves', 'Freitas', 'Gomes', 'Leal'];
@@ -179,7 +179,7 @@ export function dismissStaff(c: CalendarCareer, actor: CalendarActor, staffId: s
 }
 /** No monthly charges or simulated exposure in the annual gap. */
 export function staffSeason(c: CalendarCareer): void {
-  if (!c.staff || (c.origin.rulesVersion !== 'staff-injuries-1' && c.origin.rulesVersion !== 'global-competitions-1')) return;
+  if (!c.staff || (c.origin.rulesVersion !== 'staff-injuries-1' && c.origin.rulesVersion !== 'global-competitions-1' && c.origin.rulesVersion !== 'ux-stadium-setpieces-1')) return;
   const s = state(c);
   if (s.lastSeason >= c.seasonYear) return;
   const elapsed = c.seasonYear - s.lastSeason;
@@ -192,7 +192,7 @@ export function staffSeason(c: CalendarCareer): void {
 }
 /** At most one affordable hire per AI club/date; human vacancies are never filled. */
 export function staffDaily(c: CalendarCareer): void {
-  if (!c.staff || (c.origin.rulesVersion !== 'staff-injuries-1' && c.origin.rulesVersion !== 'global-competitions-1')) return;
+  if (!c.staff || (c.origin.rulesVersion !== 'staff-injuries-1' && c.origin.rulesVersion !== 'global-competitions-1' && c.origin.rulesVersion !== 'ux-stadium-setpieces-1')) return;
   const s = state(c);
   if (s.lastDailyDate === c.currentDate) return;
   s.lastDailyDate = c.currentDate;

@@ -59,7 +59,7 @@ export default function TacticsControls({ value, onChange, disabled = false, idP
     }}>
       {Object.keys(gridEnabled ? GRID_FORMATIONS : FORMATIONS).map(formation => <option key={formation} value={formation}>{formation}</option>)}
     </select>
-    {gridEnabled && <>
+    {gridEnabled && <details className="ux-move-position"><summary>Mover posição</summary>
       <label htmlFor={`${prefix}-move-slot`}>Vaga para mover</label>
       <select id={`${prefix}-move-slot`} value={slot ?? ''} disabled={disabled || slot === undefined} onChange={event => setSelectedSlot(Number(event.target.value))}>
         {slot === undefined && <option value="">Nenhum jogador em campo</option>}
@@ -77,6 +77,6 @@ export default function TacticsControls({ value, onChange, disabled = false, idP
         {destinations.map(anchor => <option key={anchor.anchorId} value={anchor.anchorId}>{anchor.roleAlias} · {anchor.label}{slot !== undefined && slots[slot].anchorId === anchor.anchorId ? ' (atual)' : ''}</option>)}
       </select>
       <p className="table-help">Somente posições livres e válidas. A mudança mantém os jogadores e sua energia; escolher uma formação restaura suas posições.</p>
-    </>}
+    </details>}
   </fieldset>;
 }

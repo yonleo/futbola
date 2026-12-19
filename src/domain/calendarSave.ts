@@ -1,6 +1,8 @@
 
 import { z } from 'zod';
 import { hireStaff, renewStaff, dismissStaff } from './staff';
+import { startStadiumExpansion } from './calendarEconomy';
+import { setCalendarSetPieceTakers } from './calendar';
 import { applyAssistantSuggestion } from './assistantAdvice';
 import { setCalendarSacrifice } from './calendar';
 import { proposeMarket, respondMarket } from './negotiation';
@@ -31,9 +33,11 @@ const tactics = z.object({
 }).strict();
 const individualAttributes = z.object(Object.fromEntries(ATTRIBUTE_NAMES.map(name => [name, z.number().min(1).max(99).refine(value => Math.abs(value * 1e6 - Math.round(value * 1e6)) < 1e-6)]))).strict();
 const focus = z.enum(['balanced', 'finishing', 'passing', 'defending', 'physical', 'goalkeeping']);
+const setPieceTakers = z.object({penalty:id.nullable().optional(),freeKick:id.nullable().optional(),corner:id.nullable().optional()}).strict();
 const command = z.union([z.object({
   type: z.literal('tactics'),
   tactics,
+  setPieceTakers: setPieceTakers.optional(),
   moveSlot: z.object({slot:z.number().int().min(0).max(10),anchorId:z.string().refine(s=>GRID_ANCHORS.some(a=>a.anchorId===s))}).strict().optional()
 }).strict(), z.object({
   type: z.literal('substitute'),
@@ -45,6 +49,8 @@ const marketTerms = z.object({fee:money,salaryMonthly:money,signingBonus:money,s
 const signedDeal = z.object({id,playerId:id,kind:z.enum(['buy','loan','renew','precontract']),fromClubId:id.nullable(),toClubId:id,signedDate:z.string(),signedSequence:z.number().int().min(0),effectiveDate:z.string(),terms:marketTerms,status:z.enum(['pending','completed','failed']),reason:z.string().optional(),optionLoanId:id.optional(),releaseByClause:z.boolean().optional()}).strict();
 const staffTerms=z.object({salaryMonthly:money,contractEndSeason:z.number().int().min(1).max(3005),terminationFee:money,signingBonus:money}).strict();
 const transition = z.discriminatedUnion('type', [
+  z.object({type:z.literal('setPieceTakers'),actor,takers:setPieceTakers}).strict(),
+  z.object({type:z.literal('startStadiumExpansion'),actor,size:z.enum(['small','medium','large'])}).strict(),
   z.object({type:z.literal('staffHire'),actor,staffId:id,terms:staffTerms}).strict(),
   z.object({type:z.literal('staffRenew'),actor,staffId:id,terms:staffTerms}).strict(),
   z.object({type:z.literal('staffDismiss'),actor,staffId:id}).strict(),
@@ -133,7 +139,7 @@ function validateOrigin(origin: CalendarOrigin): void {
     z.object({ name: z.string().min(1).max(200), version: z.string().min(1).max(100), importedAt: z.string().min(1).max(100), selectedClubCount: z.number().int().nonnegative(), selectedPlayerCount: z.number().int().nonnegative(), sha256: z.string().regex(/^[a-f0-9]{64}$/).optional(), license: z.string().max(200).optional() }).strict()
   ]);
   source.parse(origin?.source);
-  z.enum(['living-club-1','market-contracts-1','manager-career-1','staff-injuries-1','global-competitions-1']).optional().parse(origin?.rulesVersion);
+  z.enum(['living-club-1','market-contracts-1','manager-career-1','staff-injuries-1','global-competitions-1','ux-stadium-setpieces-1']).optional().parse(origin?.rulesVersion);
   z.number().int().min(0).max(4294967295).parse(origin?.seed);
   if (!origin || !Array.isArray(origin.clubs) || origin.clubs.length < 2 || origin.clubs.length > 2048 || !Array.isArray(origin.competitions) || !origin.humanManagers || origin.humanManagers.length !== 1)
     fail();
@@ -224,7 +230,10 @@ function replay(raw: CalendarCareer): CalendarCareer {
     return {...transition.parse(command),...(marketDeals !== undefined ? {marketDeals:z.array(signedDeal).max(2048).parse(marketDeals)} : {})};
   }) as CalendarTransition[];
   for (const t of transitions) {
+    if (o.rulesVersion !== 'ux-stadium-setpieces-1' && t.type === 'matchday' && t.decisions.some(d => d.command.type === 'tactics' && d.command.setPieceTakers !== undefined)) fail();
     switch (t.type) {
+      case 'setPieceTakers': c=setCalendarSetPieceTakers(c,t.actor,t.takers); break;
+      case 'startStadiumExpansion': c=startStadiumExpansion(c,t.actor,t.size); break;
       case 'staffHire': c=hireStaff(c,t.actor,t.staffId,t.terms); break;
       case 'staffRenew': c=renewStaff(c,t.actor,t.staffId,t.terms); break;
       case 'staffDismiss': c=dismissStaff(c,t.actor,t.staffId); break;
@@ -300,7 +309,7 @@ export function decodeCalendarSave(text: string): CalendarCareer {
   try {
     raw = unpackEvents(JSON.parse(text));
     const value=raw as CalendarCareer;
-    if(value?.origin?.rulesVersion==='global-competitions-1' && value.international?.results)unpackEvents(value.international);
+    if((value?.origin?.rulesVersion==='global-competitions-1' || value?.origin?.rulesVersion==='ux-stadium-setpieces-1') && value.international?.results)unpackEvents(value.international);
   }
   catch {
     throw new Error('JSON ou eventos calendar inválidos.');

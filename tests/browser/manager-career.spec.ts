@@ -28,9 +28,10 @@ test('grade profissional: 16 presets, movimento pré-jogo e ao vivo preservados 
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
   await start(page);
   const initial = await save(page);
-  expect(initial.origin.rulesVersion).toBe('global-competitions-1');
+  expect(initial.origin.rulesVersion).toBe('ux-stadium-setpieces-1');
   await expect(page.locator('#pregame-formation option')).toHaveCount(16);
   await page.locator('#pregame-formation').selectOption('4-1-4-1');
+  await page.locator('.lineup-section .ux-move-position summary').click();
   await page.locator('#pregame-move-slot').selectOption('1');
   await page.locator('#pregame-move-anchor').selectOption('wb-l');
   await expect(page.getByRole('group', { name: 'Onze titulares em 4-1-4-1', exact: true })).toBeVisible();
@@ -44,6 +45,7 @@ test('grade profissional: 16 presets, movimento pré-jogo e ao vivo preservados 
   await expect(page.locator('.matchday-shell')).toBeVisible();
   await expect(page.locator('.main-nav')).toHaveCount(0);
   await expect(page.locator('.live-decisions select[id$="-formation"] option')).toHaveCount(16);
+  await page.locator('.live-decisions .ux-move-position summary').click();
   await page.locator('.live-decisions select[id$="-move-slot"]').selectOption('1');
   await page.locator('.live-decisions select[id$="-move-anchor"]').selectOption('fb-l');
   await expect(page.locator('.live-decisions select[id$="-move-anchor"]')).toHaveValue('fb-l');

@@ -69,7 +69,7 @@ test('arquitetura: nova carreira detalhada, relógio 1x–8x, pausa, finanças e
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Simular Restante', exact: true }).click();
   await returnFromSummary(page);
-  await expect(page.locator('.brand')).toContainText('Rodada 2 de 38');
+  await expect(page.locator('.topbar .ux-date > span')).toContainText('Rodada 2 de 38');
   const completed = await download(page);
   expect(completed.round).toBe(2);
   expect(completed.management.economy.ledger.filter((entry: any) => entry.type === 'ticket')).toHaveLength(10);

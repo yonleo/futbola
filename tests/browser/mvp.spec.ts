@@ -34,7 +34,7 @@ async function importCareer(page: Page, career: Career | object) {
 }
 async function play(page: Page, nextRound: number) {
   await page.getByRole('button', { name: 'Simular rodada rapidamente', exact: true }).click();
-  if (nextRound <= 38) await expect(page.locator('.brand')).toContainText(`Rodada ${nextRound} de 38`);
+  if (nextRound <= 38) await expect(page.locator('.topbar .ux-date > span')).toContainText(`Rodada ${nextRound} de 38`);
   else await expect(page.getByRole('heading', { name: /^Campeão:/ })).toBeVisible();
 }
 
@@ -90,7 +90,7 @@ test('React: pesquisa, escalação, download/upload determinístico e 38 rodadas
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Escolha seu clube' })).toBeVisible();
   await importCareer(page, saved);
-  await expect(page.getByRole('status')).toHaveText('Carreira carregada.');
+  await expect(page.locator('.status-strip .status')).toHaveText('Carreira carregada.');
   await openLineup(page);
   await expect(page.getByLabel('Tática', { exact: true })).toHaveValue('attacking');
   await play(page, 4);
@@ -124,29 +124,29 @@ test('React: importação inválida, confirmações e aviso de progresso não ex
   await play(page, 3);
   await importCareer(page, { schemaVersion: 999 });
   await expect(page.getByRole('alert')).toContainText('Formato de save inválido');
-  await expect(page.locator('.brand')).toContainText('Rodada 3 de 38');
+  await expect(page.locator('.topbar .ux-date > span')).toContainText('Rodada 3 de 38');
   page.once('dialog', async dialog => {
     expect(dialog.type()).toBe('confirm');
     expect(dialog.message()).toContain('progresso não exportado');
     await dialog.dismiss();
   });
   await importCareer(page, saved);
-  await expect(page.locator('.brand')).toContainText('Rodada 3 de 38');
+  await expect(page.locator('.topbar .ux-date > span')).toContainText('Rodada 3 de 38');
   const navigationDismissed = page.waitForEvent('dialog').then(async dialog => {
     expect(dialog.type()).toBe('beforeunload');
     await dialog.dismiss();
   });
   await page.evaluate(() => { window.location.href = 'about:blank'; });
   await navigationDismissed;
-  await expect(page.locator('.brand')).toContainText('Rodada 3 de 38');
+  await expect(page.locator('.topbar .ux-date > span')).toContainText('Rodada 3 de 38');
   page.once('dialog', async dialog => { expect(dialog.type()).toBe('confirm'); await dialog.accept(); });
   await importCareer(page, saved);
-  await expect(page.getByRole('status')).toHaveText('Carreira carregada.');
-  await expect(page.locator('.brand')).toContainText('Rodada 2 de 38');
+  await expect(page.locator('.status-strip .status')).toHaveText('Carreira carregada.');
+  await expect(page.locator('.topbar .ux-date > span')).toContainText('Rodada 2 de 38');
   await importCareer(page, saved); // Sem handler: confirmação é recusada pelo Playwright.
-  await expect(page.locator('.brand')).toContainText('Rodada 2 de 38');
+  await expect(page.locator('.topbar .ux-date > span')).toContainText('Rodada 2 de 38');
   await page.getByRole('button', { name: 'Nova carreira' }).click();
-  await expect(page.locator('.brand')).toContainText('Rodada 2 de 38');
+  await expect(page.locator('.topbar .ux-date > span')).toContainText('Rodada 2 de 38');
   page.once('dialog', async dialog => { expect(dialog.type()).toBe('confirm'); await dialog.accept(); });
   await page.getByRole('button', { name: 'Nova carreira' }).click();
   await expect(page.getByRole('heading', { name: 'Escolha seu clube' })).toBeVisible();
@@ -163,13 +163,14 @@ test('React e HTML: saves compatíveis e clube de folga pode continuar', async (
   expect(small.fixtures.filter(fixture => fixture.round === 1).every(fixture => fixture.homeId !== small.managedClubId && fixture.awayId !== small.managedClubId)).toBe(true);
   page.once('dialog', dialog => dialog.accept());
   await importCareer(page, small);
-  await expect(page.getByText('Seu clube folga na rodada 1.')).toBeVisible();
+  await page.getByRole('button', { name: 'Clube', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Próximo jogo', exact: true }).getByText('Seu clube folga na rodada 1.')).toBeVisible();
   await page.getByRole('button', { name: 'Jogar rodada', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Salvar', exact: true })).toHaveCount(0);
   await expectMatchdayShell(page);
   await page.getByRole('button', { name: 'Finalizar rodada', exact: true }).click();
   await returnFromSummary(page);
-  await expect(page.locator('.brand')).toContainText('Rodada 2 de 6');
+  await expect(page.locator('.topbar .ux-date > span')).toContainText('Rodada 2 de 6');
   const afterBye = await exportCareer(page);
   expect(afterBye.round).toBe(2);
   await page.goto(pathToFileURL(path.resolve('Jogar-Brasfoot.html')).href);
@@ -188,7 +189,7 @@ test('React e HTML: saves compatíveis e clube de folga pode continuar', async (
   expect(await exportCareer(page)).toEqual(afterBye);
   await page.goto('/');
   await importCareer(page, afterBye);
-  await expect(page.getByRole('status')).toHaveText('Carreira carregada.');
+  await expect(page.locator('.status-strip .status')).toHaveText('Carreira carregada.');
   expect(await exportCareer(page)).toEqual(afterBye);
   expect(errors).toEqual([]);
 });

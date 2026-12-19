@@ -365,6 +365,8 @@ export function resolveShootout(home: LiveTeam, away: LiveTeam, seed: number): P
     if (!keeper) throw new Error('Pênaltis exigem goleiro em campo.');
     const players = eligible.map(p => ({ id: p.player.id, attrs: getEffectivePlayerAttributes(p.player, p.energy) }));
     players.sort((a, b) => b.attrs.cobrancaDePenalti - a.attrs.cobrancaDePenalti || compare(a.id, b.id));
+    const preferred = players.findIndex(p => p.id === team.setPieceTakers?.penalty);
+    if (preferred > 0) players.unshift(players.splice(preferred, 1)[0]);
     return { team, players, keeper: players.find(p => p.id === keeper.player.id)! };
   };
   const sides = [prepare(home), prepare(away)];
